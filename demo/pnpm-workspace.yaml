@@ -33,5 +33,14 @@ overrides:
   # así que se sube de major. Se comprobó que lint, tests y el build salen
   # igual, con la misma lista de precache en sw.js. minimatch 3 y 5 no
   # están afectados y no se tocan.
-  glob@>=9.0.0 <14.0.2: ^14.0.3
-  minimatch@>=7.0.0 <11.0.1: ^11.0.2
+  # Dic. 2026: GHSA-qxr8-q827-836c (glob <= 14.0.5) y GHSA-cf2h-pxjq-68xw /
+  # GHSA-hqmv-qgp3-jx75 (minimatch <= 11.0.7): el mínimo sube al primer parche.
+  glob@>=9.0.0 <14.0.6: ^14.0.6
+  minimatch@>=7.0.0 <11.0.8: ^11.0.8
+  # Dic. 2026: cross-spawn (GHSA-w3gc-668g-rf8f, GHSA-m6qr-m48x-3xhh) y terser
+  # (GHSA-6jpm-p5cq-9q44), ambos con parche dentro de la misma major.
+  cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
+  terser@>=5.0.0 <5.51.3: ^5.51.3
+  # parse5 8 (GHSA-wp8c-jm64-5g84, vía jsdom) y semver 6 (GHSA-rfgr-cjwv-66j6).
+  parse5@>=8.0.0 <8.1.1: ^8.1.1
+  semver@>=6.0.0 <6.3.2: ^6.3.2
