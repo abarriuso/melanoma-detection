@@ -13,13 +13,13 @@ la inferencia en el navegador del usuario.
 ![TF.js](https://img.shields.io/badge/TF.js-Client--side-FF6F00)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-**Demo en vivo:** https://abarriuso.github.io/melanoma-detection/ (en inglés y en español)
-
-## Capturas
+**[→ Probar la demo](https://abarriuso.github.io/melanoma-detection/)** · [Resultados](#resultados) · [Cuaderno de entrenamiento](notebooks/entrenamiento_conjunto_kaggle.ipynb) · [Instalación](#instalación-y-uso) · [Aviso médico](DISCLAIMER.md)
 
 | Escritorio | Móvil |
 |:---:|:---:|
-| ![Demo de detección de melanoma en escritorio](docs/screenshots/melanoma-detection-desktop.png) | ![Demo de detección de melanoma en móvil](docs/screenshots/melanoma-detection-mobile.png) |
+| <img src="docs/screenshots/demo-es.jpg" width="560" alt="La demo tras analizar una imagen de ejemplo: la lesión, el resultado (maligno, 78,3 %) y los tres modelos entre los que elegir"> | <img src="docs/screenshots/demo-mobile-es.jpg" width="250" alt="La demo en el móvil, con el resultado de la misma imagen"> |
+
+<sub>Una imagen maligna del conjunto de test, clasificada por EfficientNetV2S en el navegador. La demo trae ejemplos: no hace falta subir ninguna foto.</sub>
 
 > **Aviso.** Este es un proyecto académico y una prueba de concepto. **No es un
 > dispositivo médico, no está validado clínicamente y no debe usarse para tomar
