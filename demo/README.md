@@ -1,4 +1,4 @@
-# Web demo — Development
+# Web demo: development
 
 Quick reference for local development. The full project documentation
 (architecture, security, model conversion, deployment) is in the
@@ -15,7 +15,7 @@ pnpm lint     # ESLint
 pnpm test     # Vitest
 ```
 
-The converted model must be in `public/model/` — see the conversion steps in the
+The converted model must be in `public/model/`. The conversion steps are in the
 [main README](../README.md#converting-the-weights-to-tfjs).
 
 The interface text lives in `src/lib/strings.js` (English and Spanish, with the
@@ -54,7 +54,7 @@ second dataset (see `scripts/download_examples_dataset.ps1` and
 features.
 
 **Removal policy:** if a rights holder, a patient or a dataset author asks for an
-image to be removed —or if the declared CC0 licence turns out to be wrong— it
+image to be removed, or if the declared CC0 licence turns out to be wrong, it
 will be deleted straight away. To ask, open an *issue* in the
 [repository](https://github.com/abarriuso/melanoma-detection/issues) with the
 file name; no reason is needed.

@@ -2,10 +2,9 @@
 
 [English](README.md) · **Español**
 
-Clasificación binaria de imágenes dermatoscópicas (benigno / maligno) mediante
-*transfer learning*. Se comparan tres arquitecturas de referencia con un
-protocolo idéntico y se sirve el modelo seleccionado para la demo web, que ejecuta
-la inferencia en el navegador del usuario.
+Clasifica imágenes dermatoscópicas en benignas o malignas con *transfer
+learning*. Compara tres arquitecturas entrenadas con el mismo protocolo y tiene
+una demo web que hace la inferencia en el navegador.
 
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![TensorFlow](https://img.shields.io/badge/TensorFlow-2.x-FF6F00)
@@ -51,13 +50,16 @@ la inferencia en el navegador del usuario.
 
 ## Motivación y alcance
 
-El melanoma es uno de los cánceres de piel más agresivos, y la evidencia
-clínica asocia su detección temprana con un mejor pronóstico [1]. En la última
-década, las redes neuronales convolucionales (CNN) han demostrado capacidad para
-clasificar lesiones cutáneas a partir de imágenes, en algunos estudios a un nivel
-comparable al de dermatólogos sobre conjuntos de test acotados [2]. Conviene
-subrayar que esos resultados se obtienen en condiciones controladas y no
-equivalen a validación clínica.
+El melanoma es uno de los cánceres de piel más agresivos, y detectarlo pronto se
+asocia con un mejor pronóstico [1]. En algunos estudios, una red neuronal
+convolucional (CNN) clasifica lesiones de piel a partir de fotos a un nivel
+comparable al de dermatólogos, sobre conjuntos de test acotados [2]. Son
+resultados en condiciones controladas y no equivalen a una validación clínica.
+
+Este es un proyecto **educativo**. Recorre todo el camino de un clasificador
+binario (benigno / maligno), del entrenamiento al despliegue, y compara tres
+arquitecturas conocidas. No es un sistema de diagnóstico ni tiene utilidad
+clínica demostrada.
 
 El alcance de este trabajo es **educativo**: reproducir, con rigor y de forma
 transparente, un flujo completo de clasificación binaria (benigno / maligno) —
@@ -67,12 +69,12 @@ clínica.
 
 ## Datos
 
-Se utiliza el *Melanoma Skin Cancer Dataset* (10 000 imágenes, licencia CC0)
-publicado en Kaggle [3]. El conjunto está dividido en entrenamiento y test, con
-una partición interna 80/20 para validación. El test contiene 1 000 imágenes,
+Los datos son el *Melanoma Skin Cancer Dataset* (10 000 imágenes, licencia CC0)
+publicado en Kaggle [3]. Viene dividido en entrenamiento y test, y del
+entrenamiento se aparta un 20 % para validación. El test tiene 1 000 imágenes,
 500 por clase.
 
-**Sesgos conocidos del conjunto** (relevantes para interpretar los resultados):
+**Sesgos conocidos del conjunto:**
 
 - Está **balanceado artificialmente al 50/50**. La prevalencia real del melanoma
   en la práctica clínica es muy inferior, por lo que el valor predictivo positivo
@@ -85,7 +87,7 @@ una partición interna 80/20 para validación. El test contiene 1 000 imágenes,
 
 ## Metodología
 
-El protocolo es común a las tres arquitecturas para que la comparación sea justa:
+Las tres arquitecturas se entrenan igual:
 
 - **Transfer learning** desde pesos preentrenados en ImageNet [5], técnica
   estándar cuando el conjunto objetivo es pequeño [6].
@@ -100,8 +102,8 @@ El protocolo es común a las tres arquitecturas para que la comparación sea jus
 - **Reproducibilidad:** semilla fija (42), entrada 224×224, mismo pipeline de
   datos para los tres modelos.
 
-Cada modelo **hornea su preprocesado específico dentro del grafo**, de modo que
-el modelo exportado es autocontenido y el cliente no necesita lógica por modelo.
+Cada modelo lleva su preprocesado **dentro del grafo**, así que el cliente no
+necesita código distinto para cada uno.
 
 El entrenamiento se realizó en Kaggle (GPU T4) mediante un notebook conjunto que
 entrena las tres arquitecturas de una sola ejecución
@@ -153,7 +155,7 @@ VGG16, del artefacto TF.js.
 | ResNet50V2 | 89.1 % | 0.969 | 84.6 % | 93.3 % | 92.1 % | 0.89 | 1.022 | 57 |
 | VGG16 | 88.5 % | 0.957 | 82.5 % | 94.0 % | 92.7 % | 0.88 | 1.336 | 65 |
 
-*Intervalos de Wilson al 95 % sobre el test limpio — accuracy: EfficientNetV2S
+*Intervalos de Wilson al 95 % sobre el test limpio. Accuracy: EfficientNetV2S
 84,5–89,3 %, ResNet50V2 86,8–91,1 %, VGG16 86,1–90,6 %; sensibilidad: 86,6–92,7 %,
 80,6–87,9 %, 78,3–86,0 %; especificidad: 80,5–87,6 %, 90,4–95,4 %, 91,3–96,0 %.
 Sensibilidad = recall de la clase maligna. VPP = valor predictivo
@@ -168,20 +170,19 @@ umbral 0.5.*
 > 91.6 %, ResNet50V2 90.9 %, VGG16 90.3 %. Las cifras de la tabla superior son
 > la evaluación sobre el subconjunto limpio.
 
-### Matriz de confusión — EfficientNetV2S (test limpio)
+### Matriz de confusión de EfficientNetV2S (test limpio)
 
 |  | Pred. Benigno | Pred. Maligno |
 |---|:---:|:---:|
 | **Real Benigno** | 340 (TN) | 63 (FP) |
 | **Real Maligno** | 37 (FN) | 334 (TP) |
 
-### Cómo leer estos números (con cautela)
+### Cómo leer estos números
 
 - **Las diferencias entre los tres modelos son pequeñas** (AUC 0.957–0.971).
-  Al tratarse de **una única ejecución de entrenamiento**, sin validación
-  cruzada ni intervalos de confianza, esas diferencias podrían caer dentro de la
-  variabilidad aleatoria entre ejecuciones. No debe concluirse que un modelo es
-  categóricamente "mejor" a partir de estas cifras.
+  Salen de **una única ejecución de entrenamiento**, sin validación cruzada, y
+  pueden deberse al azar. Con estas cifras no se puede decir que un modelo sea
+  mejor que otro.
 - El test original contenía ~23 % de imágenes con duplicados o
   cuasi-duplicados en train; al excluirlas, la sensibilidad y la especificidad
   varían de forma asimétrica porque las imágenes eliminadas no son una muestra
@@ -203,24 +204,22 @@ umbral 0.5.*
   artefactos del fondo (pelo, reglas, reflejos). Son una ayuda cualitativa, **no
   una localización del cáncer**, y no forman parte de la demo web.
 - **Calibración por *temperature scaling*** [12]: ajusta la confianza del modelo
-  para que una probabilidad del 80 % signifique realmente ~80 % de acierto. La
-  temperatura `T` de cada modelo se aplica también en el cliente para que la
-  confianza mostrada sea honesta.
+  para que una probabilidad del 80 % corresponda a ~80 % de acierto. La demo
+  aplica la temperatura `T` de cada modelo a la confianza que muestra.
 - **Incertidumbre con *MC Dropout*** [13]: múltiples inferencias con *dropout*
-  activo estiman cuánto "duda" el modelo. La demo aún no expone esta señal.
+  activo estiman la incertidumbre del modelo. La demo aún no la muestra.
 
 ## Arquitectura del sistema
 
-El principio de diseño es mover el cómputo al cliente: la inferencia se ejecuta
-en el navegador con TensorFlow.js, sin *backend*. **La imagen del usuario nunca
-sale de su dispositivo.**
+La inferencia se ejecuta en el navegador con TensorFlow.js, sin *backend*. **La
+imagen del usuario nunca sale de su dispositivo.**
 
 ```mermaid
 flowchart LR
   subgraph gh["GitHub"]
     CI["Actions<br/>lint · tests · build"] --> PAGES["GitHub Pages<br/>app + model.json + fragmentos .bin"]
   end
-  subgraph browser["Navegador del usuario — no se sube nada"]
+  subgraph browser["Navegador del usuario (no se sube nada)"]
     IMG["Imagen elegida por el usuario<br/>se comprueban tipo y tamaño"] --> PRE["redimensionado 224×224 · ÷255"]
     PRE --> TF["TensorFlow.js<br/>WebGL, con CPU de reserva"]
     TF --> CAL["calibración<br/>σ(logit / T)"]
