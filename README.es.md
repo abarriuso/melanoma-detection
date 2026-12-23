@@ -90,8 +90,8 @@ El protocolo es común a las tres arquitecturas para que la comparación sea jus
 - **Transfer learning** desde pesos preentrenados en ImageNet [5], técnica
   estándar cuando el conjunto objetivo es pequeño [6].
 - **Entrenamiento en dos fases:** (1) extracción de características con el
-  *backbone* congelado (RMSprop, lr 1e-4); (2) *fine-tuning* de las capas altas
-  (Adam, lr 1e-5–1e-6). *Callbacks*: `ModelCheckpoint` (mejor `val_loss`),
+  *backbone* congelado (RMSprop, lr 1e-4); (2) *fine-tuning* del bloque 5 en
+  VGG16 y de todo el *backbone* en los otros dos (Adam, lr 1e-5–1e-6). *Callbacks*: `ModelCheckpoint` (mejor `val_loss`),
   `EarlyStopping` y `ReduceLROnPlateau`.
 - **Data augmentation** solo en entrenamiento: volteos, rotación, zoom, traslación,
   brillo y contraste.
@@ -129,12 +129,14 @@ flowchart LR
 
 | Modelo | Preprocesado (dentro del grafo) | Fine-tuning (fase 2) | LR fase 2 | Capa Grad-CAM (notebooks) | Referencia |
 |--------|----------------------------------|----------------------|:---------:|---------------|-----------|
-| **EfficientNetV2S** | `Rescaling(255)` + preprocesado interno de Keras | ~50 % de capas (BatchNorm congelado) | 1e-5 | `top_conv` | Tan & Le, 2021 [7] |
-| ResNet50V2 | `Rescaling(2, offset=-1)` → [-1, 1] | ~80 capas no-BN (BatchNorm congelado) | 1e-6 | `post_relu` | He et al., 2016 [8] |
+| **EfficientNetV2S** | `Rescaling(255)` + preprocesado interno de Keras | Todas las capas menos `BatchNorm` | 1e-5 | `top_conv` | Tan & Le, 2021 [7] |
+| ResNet50V2 | `Rescaling(2, offset=-1)` → [-1, 1] | Todas las capas menos `BatchNorm` | 1e-6 | `post_relu` | He et al., 2016 [8] |
 | VGG16 | `preprocess_input(x·255)` (BGR + medias Caffe) | Últimas 4 capas (bloque 5) | 1e-5 | `block5_conv3` | Simonyan & Zisserman, 2015 [9] |
 
 En ResNet50V2 y EfficientNetV2S se congela `BatchNorm` durante el *fine-tuning*:
-sus estadísticas se degradan con facilidad al reentrenar con lotes pequeños.
+sus estadísticas se degradan con facilidad al reentrenar con lotes pequeños. El
+texto de los notebooks habla de descongelar solo una parte (~80 capas y ~50 %),
+pero su código deja entrenables todas las demás.
 
 ## Resultados
 
@@ -178,15 +180,21 @@ umbral 0.5.*
 ### Cómo leer estos números (con cautela)
 
 - **Las diferencias entre los tres modelos son pequeñas** (AUC 0.957–0.971).
-  Al tratarse de **una única ejecución de entrenamiento**, sin validación
-  cruzada ni intervalos de confianza, esas diferencias podrían caer dentro de la
-  variabilidad aleatoria entre ejecuciones. No debe concluirse que un modelo es
-  categóricamente "mejor" a partir de estas cifras.
+  Salen de **una única ejecución de entrenamiento**, sin validación cruzada, y
+  pueden deberse al azar. Con estas cifras no se puede decir que un modelo sea
+  mejor que otro.
 - El test original contenía ~23 % de imágenes con duplicados o
-  cuasi-duplicados en train; al excluirlas, la sensibilidad y la especificidad
-  varían de forma asimétrica porque las imágenes eliminadas no son una muestra
-  aleatoria (tienen más probabilidad de ser benignas o malignas según la clase
-  que predominaba entre los duplicados).
+  cuasi-duplicados en train, así que sus cifras eran optimistas.
+- **El EfficientNetV2S de la demo no responde igual que el modelo `.keras` del que
+  sale.** En el test completo, el `.keras` tuvo 25 falsos positivos
+  ([resultados de Kaggle](models/_kaggle_output/melanoma_model/resultados_comparativa.json));
+  el artefacto TF.js tiene 63 en las 774 imágenes limpias, que son parte de ese
+  mismo test. Quitar imágenes no puede añadir errores, así que el cambio viene de
+  la conversión o de cómo se evaluó el artefacto. Los pesos en `uint8` son el
+  primer sospechoso, pero no se ha medido. En ResNet50V2 (de 30 a 27) y VGG16 (de
+  28 a 24) el número baja, como cabía esperar.
+- El AUC (0.971) y la temperatura (1.184) de EfficientNetV2S se calcularon con el
+  modelo `.keras`, así que pueden no valer para el artefacto de la demo.
 - Los **37 falsos negativos** (melanomas clasificados como benignos) son el error
   clínicamente más grave. La ponderación de clases empuja hacia la sensibilidad a
   costa de más falsos positivos; en un escenario real convendría además bajar el
@@ -311,15 +319,17 @@ El despliegue a GitHub Pages es automático en cada push a `main` (Actions).
   cuasi-duplicados en train; aunque se han excluido para la tabla principal, la
   partición original no fue diseñada inicialmente con una separación por lesión
   o paciente.
-- **Sin validación cruzada.** Los intervalos de confianza de arriba se solapan:
-  las diferencias entre modelos pueden deberse al azar.
+- **Sin validación cruzada.** Los intervalos de accuracy de arriba se solapan, así
+  que esas diferencias pueden deberse al azar. Los de especificidad no:
+  EfficientNetV2S queda por debajo de los otros dos.
 - **Desbalance de prevalencia:** el 50/50 del test no refleja la práctica clínica;
   el VPP no es trasladable directamente.
 - **Sin análisis por subgrupos** de edad, sexo, fototipo o dispositivo de captura.
 - **Sin calibración externa:** la temperatura se ajustó sobre un conjunto del
   mismo origen; no garantiza probabilidades calibradas fuera de distribución.
 - **Sin evaluación del rendimiento de la cuantización:** no se ha reportado una
-  comparación sistemática entre `.keras` float32 y TF.js `uint8`.
+  comparación sistemática entre `.keras` float32 y TF.js `uint8`, y en
+  EfficientNetV2S los falsos positivos indican que no responden igual.
 - **Riesgo de artefactos:** Grad-CAM puede señalar fondos o marcadores en lugar
   de la lesión.
 - **Uso clínico:** no es un dispositivo médico ni debe sustituir la valoración
