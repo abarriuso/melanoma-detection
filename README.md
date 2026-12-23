@@ -86,7 +86,8 @@ The protocol is shared by the three architectures so the comparison is fair:
 - **Transfer learning** from ImageNet pre-trained weights [5], a standard
   technique when the target dataset is small [6].
 - **Two-phase training:** (1) feature extraction with the *backbone* frozen
-  (RMSprop, lr 1e-4); (2) *fine-tuning* of the upper layers (Adam, lr 1e-5–1e-6).
+  (RMSprop, lr 1e-4); (2) *fine-tuning* of block 5 in VGG16 and of the whole
+  *backbone* in the other two (Adam, lr 1e-5–1e-6).
   *Callbacks*: `ModelCheckpoint` (best `val_loss`), `EarlyStopping` and
   `ReduceLROnPlateau`.
 - **Data augmentation** on the training set only: flips, rotation, zoom,
@@ -125,12 +126,14 @@ flowchart LR
 
 | Model | Preprocessing (in the graph) | Fine-tuning (phase 2) | Phase 2 LR | Grad-CAM layer (notebooks) | Reference |
 |-------|------------------------------|-----------------------|:----------:|----------------------------|-----------|
-| **EfficientNetV2S** | `Rescaling(255)` + Keras built-in preprocessing | ~50 % of layers (BatchNorm frozen) | 1e-5 | `top_conv` | Tan & Le, 2021 [7] |
-| ResNet50V2 | `Rescaling(2, offset=-1)` → [-1, 1] | ~80 non-BN layers (BatchNorm frozen) | 1e-6 | `post_relu` | He et al., 2016 [8] |
+| **EfficientNetV2S** | `Rescaling(255)` + Keras built-in preprocessing | All layers except `BatchNorm` | 1e-5 | `top_conv` | Tan & Le, 2021 [7] |
+| ResNet50V2 | `Rescaling(2, offset=-1)` → [-1, 1] | All layers except `BatchNorm` | 1e-6 | `post_relu` | He et al., 2016 [8] |
 | VGG16 | `preprocess_input(x·255)` (BGR + Caffe means) | Last 4 layers (block 5) | 1e-5 | `block5_conv3` | Simonyan & Zisserman, 2015 [9] |
 
 In ResNet50V2 and EfficientNetV2S, `BatchNorm` is frozen during *fine-tuning*:
-its statistics degrade easily when retraining with small batches.
+its statistics degrade easily when retraining with small batches. The text of the
+notebooks describes a partial unfreeze (~80 layers and ~50 %), but their code
+leaves every other layer trainable.
 
 ## Results
 
@@ -173,12 +176,20 @@ missed melanomas. Precision, F1 and confusion matrices use a 0.5 threshold.*
 ### How to read these numbers (with caution)
 
 - **The differences between the three models are small** (AUC 0.957–0.971).
-  With **a single training run**, no cross-validation and no confidence
-  intervals, those differences could fall within the random variability between
-  runs. No model should be called categorically "better" on these figures.
+  They come from **a single training run**, with no cross-validation, and may be
+  due to chance. These figures do not show that one model is better than another.
 - The original test set had ~23 % of images with duplicates or near-duplicates in
-  train; excluding them shifts sensitivity and specificity asymmetrically,
-  because the removed images are not a random sample.
+  train, so its figures were optimistic.
+- **The EfficientNetV2S in the demo does not give the same answers as the `.keras`
+  model it was converted from.** On the full test set the `.keras` model had 25
+  false positives ([Kaggle results](models/_kaggle_output/melanoma_model/resultados_comparativa.json));
+  the TF.js artefact has 63 on the 774 clean images, which are part of that same
+  test set. Removing images cannot add errors, so the change comes from the
+  conversion or from how the artefact was evaluated. The `uint8` weights are the
+  first suspect, but this has not been measured. In ResNet50V2 (30 to 27) and
+  VGG16 (28 to 24) the count goes down, as expected.
+- The AUC (0.971) and the temperature (1.184) of EfficientNetV2S were computed with
+  the `.keras` model, so they may not hold for the artefact in the demo.
 - The **37 false negatives** (melanomas classified as benign) are the most
   serious clinical error. Class weighting pushes towards sensitivity at the cost
   of more false positives; in a real setting the decision threshold should also
@@ -305,15 +316,17 @@ Deployment to GitHub Pages is automatic on every push to `main` (Actions).
   duplicates or near-duplicates in train; although they are excluded from the
   main table, the original split was not designed with a per-lesion or
   per-patient separation.
-- **No cross-validation.** The confidence intervals above overlap: differences
-  between models may be due to chance.
+- **No cross-validation.** The accuracy intervals above overlap, so those
+  differences may be due to chance. The specificity ones do not: EfficientNetV2S
+  is below the other two.
 - **Prevalence mismatch:** the 50/50 test set does not reflect clinical practice;
   the PPV does not carry over directly.
 - **No subgroup analysis** by age, sex, phototype or capture device.
 - **No external calibration:** the temperature was fitted on data from the same
   source; it does not guarantee calibrated probabilities out of distribution.
 - **Quantisation not evaluated:** there is no systematic comparison between the
-  float32 `.keras` model and the `uint8` TF.js one.
+  float32 `.keras` model and the `uint8` TF.js one, and in EfficientNetV2S the
+  false positives show that they differ.
 - **Risk of artefacts:** Grad-CAM may highlight backgrounds or markers instead of
   the lesion.
 - **Clinical use:** it is not a medical device and must not replace a
