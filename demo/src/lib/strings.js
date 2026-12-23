@@ -2,7 +2,7 @@
 // que dependen de datos son funciones; el resto, cadenas.
 export const STRINGS = {
   en: {
-    docTitle: 'Melanoma detection — EfficientNetV2S + TensorFlow.js',
+    docTitle: 'Melanoma detection with EfficientNetV2S and TensorFlow.js',
     skipLink: 'Skip to main content',
     codeLinks: 'Links to the code',
     navCode: 'Code',
@@ -14,10 +14,10 @@ export const STRINGS = {
     heroTitleEm: 'Melanoma',
     heroTitleAfter: ' detection',
     heroSub1: (model) =>
-      `Upload a dermoscopic photo and it is classified on the spot as benign or malignant. Inside is a ${model} —a neural network pre-trained on over a million photos— that we`,
+      `Upload a dermoscopic photo and the model classifies it as benign or malignant. It is ${model}, a neural network pre-trained on over a million photos and`,
     heroSubEm: 'fine-tuned',
-    heroSub2: 'on thousands of skin lesion images, reaching an AUC of',
-    heroSub3: 'on the test set. It runs entirely in your browser: the image never leaves your device.',
+    heroSub2: 'on thousands of skin lesion images. Its AUC is',
+    heroSub3: 'on the test set. It runs in your browser and the image never leaves your device.',
     heroWarn: 'Not a medical device. False-negative rate: ~12 %. If a lesion worries you, see a dermatologist.',
 
     panelCapture: 'Image',
@@ -101,7 +101,7 @@ export const STRINGS = {
   },
 
   es: {
-    docTitle: 'Detección de melanoma — EfficientNetV2S + TensorFlow.js',
+    docTitle: 'Detección de melanoma con EfficientNetV2S y TensorFlow.js',
     skipLink: 'Saltar al contenido principal',
     codeLinks: 'Enlaces al código',
     navCode: 'Código',
@@ -113,10 +113,10 @@ export const STRINGS = {
     heroTitleEm: 'melanoma',
     heroTitleAfter: '',
     heroSub1: (model) =>
-      `Sube una foto dermatoscópica y la clasifica sola, sin pasos intermedios, como benigna o maligna. Por dentro hay una ${model} —una red neuronal ya entrenada de fábrica con más de un millón de fotos— a la que le hemos hecho`,
+      `Sube una foto dermatoscópica y el modelo la clasifica como benigna o maligna. Es ${model}, una red neuronal preentrenada con más de un millón de fotos y ajustada con`,
     heroSubEm: 'fine-tuning',
-    heroSub2: 'con miles de imágenes de lesiones de piel, hasta un AUC de',
-    heroSub3: 'en test. Corre entera en tu navegador: la imagen nunca sale de tu dispositivo.',
+    heroSub2: 'sobre miles de imágenes de lesiones de piel. Su AUC es',
+    heroSub3: 'en el conjunto de test. Funciona en tu navegador y la imagen nunca sale de tu dispositivo.',
     heroWarn: 'No es un dispositivo médico. Tasa de falsos negativos: ~12 %. Si te preocupa una lesión, consulta a un dermatólogo.',
 
     panelCapture: 'Captura',

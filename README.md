@@ -2,10 +2,9 @@
 
 **English** · [Español](README.es.md)
 
-Binary classification of dermoscopic images (benign / malignant) with
-*transfer learning*. Three reference architectures are compared under the same
-protocol, and the selected model is served in a web demo that runs inference in
-the user's browser.
+Classifies dermoscopic images as benign or malignant with *transfer learning*.
+It compares three architectures trained under the same protocol, and has a web
+demo that runs inference in the browser.
 
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![TensorFlow](https://img.shields.io/badge/TensorFlow-2.x-FF6F00)
@@ -50,25 +49,25 @@ the user's browser.
 
 ## Motivation and scope
 
-Melanoma is one of the most aggressive skin cancers, and clinical evidence links
-early detection with a better prognosis [1]. Over the last decade, convolutional
-neural networks (CNNs) have shown they can classify skin lesions from images, in
-some studies at a level comparable to dermatologists on limited test sets [2].
-Those results are obtained under controlled conditions and are not equivalent to
-clinical validation.
+Melanoma is one of the most aggressive skin cancers, and finding it early is
+associated with a better prognosis [1]. In some studies a convolutional neural
+network (CNN) classifies skin lesions from photos at a level comparable to
+dermatologists, on limited test sets [2]. Those results come from controlled
+conditions and are not equivalent to clinical validation.
 
-The scope of this work is **educational**: to reproduce, rigorously and
-transparently, a complete binary classification workflow (benign / malignant)
-—from training to deployment— and to compare three well-known architectures. It
-is not meant to be a diagnostic system and claims no clinical usefulness.
+This is an **educational** project. It goes through every step of a binary
+classifier (benign / malignant), from training to deployment, and compares three
+well-known architectures. It is not a diagnostic system and has no proven
+clinical usefulness.
 
 ## Data
 
-The *Melanoma Skin Cancer Dataset* (10,000 images, CC0 licence) published on
-Kaggle is used [3]. It is split into training and test sets, with an internal
-80/20 partition for validation. The test set holds 1,000 images, 500 per class.
+The data is the *Melanoma Skin Cancer Dataset* (10,000 images, CC0 licence)
+published on Kaggle [3]. It comes split into training and test sets, and 20 % of
+the training set is held out for validation. The test set has 1,000 images, 500
+per class.
 
-**Known biases of the dataset** (relevant when reading the results):
+**Known biases of the dataset:**
 
 - It is **artificially balanced 50/50**. The real prevalence of melanoma in
   clinical practice is far lower, so the positive predictive value observed here
@@ -96,8 +95,8 @@ The protocol is shared by the three architectures so the comparison is fair:
 - **Reproducibility:** fixed seed (42), 224×224 input, the same data pipeline for
   the three models.
 
-Each model **bakes its specific preprocessing into the graph**, so the exported
-model is self-contained and the client needs no per-model logic.
+Each model carries its preprocessing **inside the graph**, so the client needs no
+different code for each one.
 
 Training ran on Kaggle (T4 GPU) with a joint notebook that trains the three
 architectures in a single run
@@ -149,7 +148,7 @@ the VGG16 AUC from the TF.js artefact.
 | ResNet50V2 | 89.1 % | 0.969 | 84.6 % | 93.3 % | 92.1 % | 0.89 | 1.022 | 57 |
 | VGG16 | 88.5 % | 0.957 | 82.5 % | 94.0 % | 92.7 % | 0.88 | 1.336 | 65 |
 
-*95 % Wilson intervals on the clean test set — accuracy: EfficientNetV2S
+*95 % Wilson intervals on the clean test set. Accuracy: EfficientNetV2S
 84.5–89.3 %, ResNet50V2 86.8–91.1 %, VGG16 86.1–90.6 %; sensitivity: 86.6–92.7 %,
 80.6–87.9 %, 78.3–86.0 %; specificity: 80.5–87.6 %, 90.4–95.4 %, 91.3–96.0 %.
 Sensitivity = recall of the malignant class. PPV = positive
@@ -163,19 +162,18 @@ missed melanomas. Precision, F1 and confusion matrices use a 0.5 threshold.*
 > VGG16 90.3 %. The figures in the table above are the evaluation on the clean
 > subset.
 
-### Confusion matrix — EfficientNetV2S (clean test set)
+### Confusion matrix of EfficientNetV2S (clean test set)
 
 |  | Pred. benign | Pred. malignant |
 |---|:---:|:---:|
 | **Actual benign** | 340 (TN) | 63 (FP) |
 | **Actual malignant** | 37 (FN) | 334 (TP) |
 
-### How to read these numbers (with caution)
+### How to read these numbers
 
 - **The differences between the three models are small** (AUC 0.957–0.971).
-  With **a single training run**, no cross-validation and no confidence
-  intervals, those differences could fall within the random variability between
-  runs. No model should be called categorically "better" on these figures.
+  They come from **a single training run**, with no cross-validation, and may be
+  due to chance. These figures do not show that one model is better than another.
 - The original test set had ~23 % of images with duplicates or near-duplicates in
   train; excluding them shifts sensitivity and specificity asymmetrically,
   because the removed images are not a random sample.
@@ -195,24 +193,22 @@ missed melanomas. Precision, F1 and confusion matrices use a 0.5 threshold.*
   qualitative aid, **not a localisation of the cancer**, and they are not part of
   the web demo.
 - **Temperature scaling calibration** [12]: adjusts the model's confidence so
-  that an 80 % probability really means ~80 % accuracy. Each model's temperature
-  `T` is also applied in the client, so the confidence shown is honest.
+  that an 80 % probability corresponds to ~80 % accuracy. The demo applies each
+  model's temperature `T` to the confidence it shows.
 - **Uncertainty with *MC Dropout*** [13]: several inferences with *dropout*
-  active estimate how much the model "hesitates". The demo does not expose this
-  signal yet.
+  active estimate the model's uncertainty. The demo does not show it yet.
 
 ## System architecture
 
-The design principle is to move computation to the client: inference runs in the
-browser with TensorFlow.js, with no *backend*. **The user's image never leaves
-their device.**
+Inference runs in the browser with TensorFlow.js, with no *backend*. **The user's
+image never leaves their device.**
 
 ```mermaid
 flowchart LR
   subgraph gh["GitHub"]
     CI["Actions<br/>lint · tests · build"] --> PAGES["GitHub Pages<br/>app + model.json + .bin shards"]
   end
-  subgraph browser["User's browser — nothing is uploaded"]
+  subgraph browser["User's browser (nothing is uploaded)"]
     IMG["Image chosen by the user<br/>type and size checked"] --> PRE["resize 224×224 · ÷255"]
     PRE --> TF["TensorFlow.js<br/>WebGL, CPU fallback"]
     TF --> CAL["calibration<br/>σ(logit / T)"]
