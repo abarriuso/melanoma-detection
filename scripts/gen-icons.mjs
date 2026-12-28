@@ -24,15 +24,16 @@ for (const size of [192, 512]) {
   console.log(`Generado: ${out}`);
 }
 
-// Icono maskable: usa el mismo arte pero con padding interior del ~15%
-// para que iconos Android con recorte circular no corten el contenido.
+// Icono maskable: el mismo arte con margen, para que los iconos de Android
+// con recorte circular no corten el contenido. El fondo es el del propio
+// favicon, así que la unión no se ve.
 {
   const size = 512;
   const padded = Math.round(size * 0.7);
   const out = resolve(publicDir, `icon-maskable-${size}.png`);
-  const inner = await sharp(svg).resize(padded, padded).png().toBuffer();
+  const inner = await sharp(svg, { density: 384 }).resize(padded, padded).png().toBuffer();
   await sharp({
-    create: { width: size, height: size, channels: 4, background: '#fef3c7' },
+    create: { width: size, height: size, channels: 4, background: '#17181a' },
   })
     .composite([{ input: inner, gravity: 'center' }])
     .png({ compressionLevel: 9 })

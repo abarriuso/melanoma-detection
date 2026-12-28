@@ -17,7 +17,7 @@ la inferencia en el navegador del usuario.
 
 | Escritorio | Móvil |
 |:---:|:---:|
-| <img src="docs/screenshots/demo-es.jpg" width="560" alt="La demo tras analizar una imagen de ejemplo: la lesión, el resultado (maligno, 78,3 %) y los tres modelos entre los que elegir"> | <img src="docs/screenshots/demo-mobile-es.jpg" width="250" alt="La demo en el móvil, con el resultado de la misma imagen"> |
+| <img src="docs/screenshots/demo-es.jpg" width="560" alt="La demo tras analizar una foto de ejemplo: el resultado (maligno, 81 de 100, que coincide con la etiqueta real), seis fotos de ejemplo y los tres modelos entre los que elegir"> | <img src="docs/screenshots/demo-mobile-es.jpg" width="250" alt="La demo en el móvil, con el resultado de la misma imagen"> |
 
 <sub>Una imagen maligna del conjunto de test, clasificada por EfficientNetV2S en el navegador. La demo trae ejemplos: no hace falta subir ninguna foto.</sub>
 
@@ -221,8 +221,8 @@ flowchart LR
     CI["Actions<br/>lint · tests · build"] --> PAGES["GitHub Pages<br/>app + model.json + fragmentos .bin"]
   end
   subgraph browser["Navegador del usuario — no se sube nada"]
-    IMG["Imagen elegida por el usuario<br/>se comprueban tipo y tamaño"] --> PRE["redimensionado 224×224 · ÷255"]
-    PRE --> TF["TensorFlow.js<br/>WebGL, con CPU de reserva"]
+    IMG["Imagen elegida por el usuario<br/>las fotos grandes se reducen"] --> PRE["redimensionado 224×224 · ÷255"]
+    PRE --> TF["TensorFlow.js<br/>WebAssembly en un worker, con CPU de reserva"]
     TF --> CAL["calibración<br/>σ(logit / T)"]
     CAL --> UI["Resultado y aviso<br/>inglés / español"]
   end
@@ -237,8 +237,10 @@ flowchart LR
 
 El modelo `.keras` se convierte a TF.js con cuantización `uint8` (el de por
 defecto pesa ~21 MB) y se sirve como estáticos. La app está en React 19 + Vite,
-con gestión de memoria de tensores (`tf.tidy` + `dispose`) y validación de la
-imagen subida (tipo y tamaño). La interfaz está en inglés y en español.
+con gestión de memoria de tensores (`tf.tidy` + `dispose`). El modelo se ejecuta
+en un *Web Worker* para que la página siga respondiendo en el móvil, y las fotos
+grandes se reducen a 1.024 px antes de analizarlas. La interfaz está en inglés y
+en español.
 
 ## Estructura del repositorio
 

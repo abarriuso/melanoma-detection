@@ -10,6 +10,7 @@
     "lint": "cd demo && pnpm lint"
   },
   "devDependencies": {
+    "@fontsource/atkinson-hyperlegible-next": "^5.3.1",
     "sharp": "^0.35.5"
   },
   "repository": {

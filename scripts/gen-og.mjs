@@ -1,104 +1,113 @@
-// Genera demo/public/og.png a partir de un SVG.
-// Script de uso ocasional: regenerar si cambia el branding, el copy o las
-// métricas. `sharp` está declarada como devDependency en el package.json
-// de la RAÍZ del repo:
+// Genera demo/public/og.png (1200×630), la imagen que se ve al compartir la
+// web: título, cifras y seis fotos de ejemplo reales.
+// Regenerar si cambian el diseño, el texto o las métricas:
 //
-//   npm install            # en la RAÍZ del repo (instala sharp)
+//   pnpm install              # en la RAÍZ del repo (instala sharp y la tipografía)
 //   node scripts/gen-og.mjs
 //
-// Output: demo/public/og.png (1200×630, ~32 KB).
-// Identidad: dirección "instrumento de laboratorio":
-// papel hueso, tinta, acento verdigris, sans semibold para el titular y mono
-// con tracking moderado para etiquetas y cifras — coherente con
-// demo/src/index.css. sharp/librsvg usa fuentes del sistema: IBM Plex no está
-// instalada en Windows, así que se usa un stack sans genérico (Segoe UI) y
-// mono de sistema (Consolas) como aproximación razonable.
-import sharp from 'sharp';
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+// Las cifras salen de demo/src/lib/constants.js, la misma fuente que la web.
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = resolve(here, '..', 'demo', 'public');
-const outFile = resolve(outDir, 'og.png');
-mkdirSync(outDir, { recursive: true });
+const root = resolve(here, '..');
+const demo = join(root, 'demo');
+const fonts = join(root, 'node_modules', '@fontsource', 'atkinson-hyperlegible-next', 'files');
+
+// sharp solo dibuja texto con fuentes TTF, y el paquete trae WOFF: el mismo
+// TTF con cada tabla comprimida por separado. Aquí se deshace.
+function woffToTtf(woff) {
+  const count = woff.readUInt16BE(12);
+  const pad = (n) => (n + 3) & ~3;
+  const header = Buffer.alloc(12 + 16 * count);
+  const power = 2 ** Math.floor(Math.log2(count));
+  woff.copy(header, 0, 4, 8);
+  header.writeUInt16BE(count, 4);
+  header.writeUInt16BE(power * 16, 6);
+  header.writeUInt16BE(Math.log2(power), 8);
+  header.writeUInt16BE((count - power) * 16, 10);
+  const tables = [];
+  let offset = header.length;
+  for (let i = 0; i < count; i += 1) {
+    const entry = 44 + 20 * i;
+    const start = woff.readUInt32BE(entry + 4);
+    const packed = woff.readUInt32BE(entry + 8);
+    const size = woff.readUInt32BE(entry + 12);
+    const raw = woff.subarray(start, start + packed);
+    const table = Buffer.alloc(pad(size));
+    (packed < size ? inflateSync(raw) : raw).copy(table);
+    const at = 12 + 16 * i;
+    woff.copy(header, at, entry, entry + 4); // nombre
+    woff.copy(header, at + 4, entry + 16, entry + 20); // suma de control
+    header.writeUInt32BE(offset, at + 8);
+    header.writeUInt32BE(size, at + 12);
+    tables.push(table);
+    offset += table.length;
+  }
+  return Buffer.concat([header, ...tables]);
+}
+
+// Se usa la tipografía de la web, no las del sistema: hay que decírselo a
+// fontconfig antes de cargar sharp.
+const tmp = mkdtempSync(join(tmpdir(), 'og-'));
+for (const weight of [400, 700]) {
+  const woff = readFileSync(join(fonts, `atkinson-hyperlegible-next-latin-${weight}-normal.woff`));
+  writeFileSync(join(tmp, `${weight}.ttf`), woffToTtf(woff));
+}
+writeFileSync(join(tmp, 'fonts.conf'), `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig><dir>${tmp}</dir><cachedir>${join(tmp, 'cache')}</cachedir></fontconfig>`);
+process.env.FONTCONFIG_FILE = join(tmp, 'fonts.conf');
+const { default: sharp } = await import('sharp');
+
+// constants.js usa import.meta.env (Vite); fuera de Vite se define vacío.
+const source = readFileSync(join(demo, 'src', 'lib', 'constants.js'), 'utf8').replaceAll('import.meta.env', '({})');
+const { MODELS, TEST_MALIGNANT } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const model = MODELS[0];
+const found = TEST_MALIGNANT - model.fn;
 
 const W = 1200;
 const H = 630;
+const INK = '#17181a';
+const SOFT = '#54575c';
+const FONT = 'Atkinson Hyperlegible Next';
 
-// Paleta (tokens de demo/src/index.css)
-const PAPER = '#f7f4ee';
-const INK = '#1c1a17';
-const ACCENT = '#0f5e5a';
-const MUTED = '#6b655b';
-const HAIRLINE = '#d8d2c4';
+const TILE = 178;
+const GAP = 12;
+const LEFT = W - 72 - 3 * TILE - 2 * GAP;
+const TOP = (H - 2 * TILE - GAP) / 2;
+const manifest = JSON.parse(readFileSync(join(demo, 'public', 'samples', 'manifest.json'), 'utf8'));
+const [m1, m2, m3] = manifest.malignant.map((f) => `malignant/${f}`);
+const [b1, b2, b3] = manifest.benign.map((f) => `benign/${f}`);
+const mask = Buffer.from(`<svg width="${TILE}" height="${TILE}"><rect width="${TILE}" height="${TILE}" rx="12"/></svg>`);
+const edge = Buffer.from(`<svg width="${TILE}" height="${TILE}"><rect x=".5" y=".5" width="${TILE - 1}" height="${TILE - 1}" rx="11.5" fill="none" stroke="${INK}" stroke-opacity=".18"/></svg>`);
+const tiles = await Promise.all([m1, b1, b2, m2, b3, m3].map(async (file, i) => ({
+  input: await sharp(join(demo, 'public', 'samples', file))
+    .resize(TILE, TILE)
+    .composite([{ input: mask, blend: 'dest-in' }, { input: edge }])
+    .png()
+    .toBuffer(),
+  left: LEFT + (i % 3) * (TILE + GAP),
+  top: Math.round(TOP) + Math.floor(i / 3) * (TILE + GAP),
+})));
 
-// Stacks de sistema (librsvg no conoce IBM Plex en esta máquina)
-const SANS = `'Segoe UI', Arial, Helvetica, sans-serif`;
-const MONO = `Consolas, ui-monospace, monospace`;
+const text = (x, y, size, weight, fill, content) =>
+  `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}">${content}</text>`;
 
-const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-  <rect width="${W}" height="${H}" fill="${PAPER}"/>
-
-  <!-- Filete superior + wordmark -->
-  <line x1="80" y1="96" x2="1120" y2="96" stroke="${HAIRLINE}" stroke-width="1"/>
-  <text x="80" y="76" fill="${ACCENT}" font-family="${MONO}"
-        font-size="20" font-weight="600" letter-spacing="2">
-    MELANOMA-DETECTION
-  </text>
-  <text x="1120" y="76" fill="${MUTED}" font-family="${MONO}"
-        font-size="18" letter-spacing="1.5" text-anchor="end">
-    100 % LOCAL INFERENCE
-  </text>
-
-  <!-- Título principal (sans semibold, "melanoma" en acento roman) -->
-  <text x="80" y="245" fill="${INK}" font-family="${SANS}"
-        font-size="88" font-weight="600" letter-spacing="-2">
-    <tspan fill="${ACCENT}">Melanoma</tspan> detection
-  </text>
-
-  <!-- Subtítulo -->
-  <text x="80" y="315" fill="${MUTED}" font-family="${SANS}"
-        font-size="27" font-weight="400">
-    Fine-tuned EfficientNetV2S. Benign/malignant classification
-  </text>
-  <text x="80" y="355" fill="${MUTED}" font-family="${SANS}"
-        font-size="27" font-weight="400">
-    that runs entirely in your browser.
-  </text>
-
-  <!-- Métricas: columnas separadas por filetes -->
-  <g font-family="${MONO}">
-    <line x1="80" y1="425" x2="1120" y2="425" stroke="${HAIRLINE}" stroke-width="1"/>
-
-    <text x="80" y="465" fill="${MUTED}" font-size="15" letter-spacing="1.5">TEST AUC</text>
-    <text x="80" y="510" fill="${INK}" font-size="40" font-weight="700">0.971</text>
-
-    <line x1="400" y1="440" x2="400" y2="525" stroke="${HAIRLINE}" stroke-width="1"/>
-    <text x="440" y="465" fill="${MUTED}" font-size="15" letter-spacing="1.5">ACCURACY</text>
-    <text x="440" y="510" fill="${INK}" font-size="40" font-weight="700">87.1 %</text>
-
-    <line x1="700" y1="440" x2="700" y2="525" stroke="${HAIRLINE}" stroke-width="1"/>
-    <text x="740" y="465" fill="${MUTED}" font-size="15" letter-spacing="1.5">SENSITIVITY</text>
-    <text x="740" y="510" fill="${INK}" font-size="40" font-weight="700">90.0 %</text>
-
-    <line x1="80" y1="545" x2="1120" y2="545" stroke="${HAIRLINE}" stroke-width="1"/>
-  </g>
-
-  <!-- Firma -->
-  <text x="80" y="590" fill="${INK}" font-family="${SANS}"
-        font-size="21" font-weight="500">
-    Adrián Barriuso Pizarro
-  </text>
-  <text x="1120" y="590" fill="${ACCENT}" font-family="${MONO}"
-        font-size="17" font-weight="500" text-anchor="end">
-    abarriuso.github.io/melanoma-detection
-  </text>
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="${FONT}">
+  <rect width="${W}" height="${H}" fill="#fff"/>
+  ${text(72, 180, 76, 700, INK, 'Melanoma')}
+  ${text(72, 256, 76, 700, INK, 'detection')}
+  ${text(72, 320, 28, 400, INK, 'A neural network that classifies')}
+  ${text(72, 358, 28, 400, INK, 'dermoscopic photos in your browser.')}
+  ${text(72, 430, 28, 700, INK, `It found ${found} of ${TEST_MALIGNANT} melanomas.`)}
+  ${text(72, 464, 22, 400, SOFT, `${model.name} on the clean test set.`)}
+  ${text(72, 494, 22, 400, SOFT, 'Not a medical device.')}
 </svg>`;
 
-await sharp(Buffer.from(svg))
-  .png({ compressionLevel: 9, quality: 90 })
-  .toFile(outFile);
-
-console.log(`Generado: ${outFile}`);
+const out = join(demo, 'public', 'og.png');
+await sharp(Buffer.from(svg)).composite(tiles).png({ compressionLevel: 9, palette: true, quality: 90 }).toFile(out);
+rmSync(tmp, { recursive: true, force: true });
+console.log(`Generado: ${out}`);

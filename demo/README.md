@@ -30,7 +30,7 @@ The security headers we cannot deploy and their residual risk:
 
 | Header not available | Residual risk | Mitigation in place |
 |---|---|---|
-| `Content-Security-Policy` (header) | A CSP in `<meta http-equiv>` does not support `frame-ancestors` | Full CSP in a `<meta>` (injected by `vite.config.js` as the first element of `<head>`) |
+| `Content-Security-Policy` (header) | A CSP in `<meta http-equiv>` does not support `frame-ancestors` | Full CSP in a `<meta>` (injected by `vite.config.js` as the first element of `<head>`, only in the build: Vite's dev server needs inline scripts) |
 | `frame-ancestors` / `X-Frame-Options` | Clickjacking: the page could be embedded in an iframe | `public/frame-guard.js` hides the document and breaks out of the iframe; without JS the app does not work at all |
 | `X-Content-Type-Options: nosniff` | MIME sniffing in old browsers | Low risk: Pages serves every file with the right type |
 | `Referrer-Policy` | The URL (no sensitive data) may travel in `Referer` to third parties | No outgoing links carry data; external links use `rel="noreferrer"` |
