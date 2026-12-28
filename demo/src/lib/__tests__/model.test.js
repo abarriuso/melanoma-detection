@@ -125,48 +125,6 @@ describe('getModel', () => {
   });
 });
 
-describe('isSoftwareRenderer', () => {
-  let isSoftwareRenderer;
-
-  beforeEach(async () => {
-    vi.resetModules();
-    const mod = await import('../model.js');
-    isSoftwareRenderer = mod.isSoftwareRenderer;
-  });
-
-  it('detecta SwiftShader (Chrome sin aceleración)', () => {
-    expect(isSoftwareRenderer('Google SwiftShader')).toBe(true);
-    expect(isSoftwareRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))')).toBe(true);
-  });
-
-  it('detecta llvmpipe y el Microsoft Basic Render Driver', () => {
-    expect(isSoftwareRenderer('llvmpipe (LLVM 15.0.7, 256 bits)')).toBe(true);
-    expect(isSoftwareRenderer('ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)')).toBe(true);
-  });
-
-  it('no marca GPUs reales como software', () => {
-    expect(isSoftwareRenderer('ANGLE (NVIDIA, NVIDIA GeForce GT 710 Direct3D11)')).toBe(false);
-    expect(isSoftwareRenderer('Apple M1')).toBe(false);
-    expect(isSoftwareRenderer('Mali-G78')).toBe(false);
-  });
-
-  it('devuelve false para null/undefined/vacío', () => {
-    expect(isSoftwareRenderer(null)).toBe(false);
-    expect(isSoftwareRenderer(undefined)).toBe(false);
-    expect(isSoftwareRenderer('')).toBe(false);
-  });
-});
-
-describe('getGpuInfo', () => {
-  it('no lanza en jsdom (sin WebGL) y reporta supported=false', async () => {
-    vi.resetModules();
-    const { getGpuInfo } = await import('../model.js');
-    const info = getGpuInfo();
-    expect(info.supported).toBe(false);
-    expect(info.software).toBe(false);
-  });
-});
-
 describe('getModelMetadata', () => {
   let getModelMetadata;
 
@@ -193,7 +151,7 @@ describe('gestión de memoria (F-04/F-05)', () => {
     const tf = await import('@tensorflow/tfjs');
     tf.browser.fromPixelsAsync.mockClear();
     const { predictImage } = await import('../model.js');
-    const img = { complete: true, naturalWidth: 224, naturalHeight: 224 };
+    const img = { data: new Uint8Array(4), width: 1, height: 1 };
     await predictImage(img, 'vgg16');
     const pixels = await tf.browser.fromPixelsAsync.mock.results.at(-1).value;
     // El mock encadena resizeBilinear/toFloat/... sobre el mismo objeto,
@@ -206,7 +164,7 @@ describe('gestión de memoria (F-04/F-05)', () => {
     const tf = await import('@tensorflow/tfjs');
     const model = await tf.loadLayersModel();
     model.predict.mockClear();
-    const img = { complete: true, naturalWidth: 224, naturalHeight: 224 };
+    const img = { data: new Uint8Array(4), width: 1, height: 1 };
     await predictImage(img, 'vgg16');
     const output = model.predict.mock.results.at(-1).value;
     expect(output.dispose).toHaveBeenCalled();
@@ -236,5 +194,88 @@ describe('gestión de memoria (F-04/F-05)', () => {
     expect(staleModel.dispose).toHaveBeenCalledTimes(1);
     expect(reloaded).not.toBe(staleModel);
     expect(reloaded).toBeDefined();
+  });
+});
+
+describe('cargas fallidas y cruzadas', () => {
+  let tf;
+  let loadModel;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    tf = await import('@tensorflow/tfjs');
+    tf.loadLayersModel.mockClear();
+    ({ loadModel } = await import('../model.js'));
+  });
+
+  const fakeModel = () => ({
+    predict: vi.fn(() => ({ data: async () => new Float32Array([0.5]), dispose: vi.fn() })),
+    dispose: vi.fn(),
+    userDefinedMetadata: { version: '2.0.0', temperature: 1 },
+  });
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  it('una descarga fallida no se queda en la caché: reintentar vuelve a descargar', async () => {
+    tf.loadLayersModel.mockRejectedValueOnce(new Error('sin red'));
+    await expect(loadModel('vgg16')).rejects.toThrow('sin red');
+    await expect(loadModel('vgg16')).resolves.toBeDefined();
+    expect(tf.loadLayersModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('un modelo que termina tarde no expulsa al que se pidió después', async () => {
+    const slow = deferred();
+    const late = fakeModel();
+    const inUse = fakeModel();
+    tf.loadLayersModel.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(inUse);
+
+    const first = loadModel('vgg16');
+    await loadModel('resnet50v2');
+    slow.resolve(late);
+    await first;
+
+    expect(late.dispose).toHaveBeenCalledTimes(1);
+    expect(inUse.dispose).not.toHaveBeenCalled();
+    expect(await loadModel('resnet50v2')).toBe(inUse);
+    expect(tf.loadLayersModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('un modelo descartado que termina antes no cancela al que aún descarga', async () => {
+    const slow = deferred();
+    const dropped = fakeModel();
+    const wanted = fakeModel();
+    tf.loadLayersModel.mockResolvedValueOnce(dropped).mockReturnValueOnce(slow.promise);
+
+    const first = loadModel('vgg16');
+    const second = loadModel('resnet50v2');
+    await first;
+    slow.resolve(wanted);
+
+    expect(await second).toBe(wanted);
+    expect(dropped.dispose).toHaveBeenCalledTimes(1);
+    expect(wanted.dispose).not.toHaveBeenCalled();
+  });
+
+  it('al volver a un modelo que aún descarga, el progreso llega al último oyente', async () => {
+    const slow = deferred();
+    tf.loadLayersModel.mockReturnValueOnce(slow.promise);
+    const before = vi.fn();
+    const after = vi.fn();
+    const first = loadModel('vgg16', before);
+    const second = loadModel('vgg16', after);
+    await vi.waitFor(() => expect(tf.loadLayersModel).toHaveBeenCalledTimes(1));
+    tf.loadLayersModel.mock.calls[0][1].onProgress(0.5);
+    expect(after).toHaveBeenCalledWith(0.5);
+    expect(before).not.toHaveBeenCalled();
+    slow.resolve(fakeModel());
+    await Promise.all([first, second]);
+  });
+
+  it('la URL lleva la versión, para no mezclar pesos nuevos con los guardados', async () => {
+    await loadModel('vgg16');
+    expect(tf.loadLayersModel.mock.calls[0][0]).toMatch(/model\/vgg16\/model\.json\?v=2\.0\.0$/);
   });
 });

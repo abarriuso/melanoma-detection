@@ -15,63 +15,71 @@ describe('backend selection', () => {
     tf.ready.mockReset();
   });
 
-  it('intenta WebGL primero cuando está disponible', async () => {
+  it('usa WebAssembly cuando está disponible', async () => {
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
-    expect(tf.setBackend).toHaveBeenCalledWith('webgl');
+    expect(tf.setBackend).toHaveBeenCalledWith('wasm');
   });
 
-  it('usa solo WebGL si funciona (no cae a CPU)', async () => {
+  it('usa solo WebAssembly si funciona (no cae a CPU)', async () => {
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
     expect(tf.setBackend).toHaveBeenCalledTimes(1);
-    expect(tf.setBackend).toHaveBeenCalledWith('webgl');
+    expect(tf.setBackend).toHaveBeenCalledWith('wasm');
   });
 
-  it('cae a CPU cuando WebGL lanza error', async () => {
+  it('cae a CPU cuando WebAssembly lanza error', async () => {
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new Error('WebGL no disponible');
+      if (backend === 'wasm') throw new Error('WebAssembly no disponible');
     });
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
     const backends = tf.setBackend.mock.calls.map(c => c[0]);
-    expect(backends).toEqual(['webgl', 'cpu']);
+    expect(backends).toEqual(['wasm', 'cpu']);
   });
 
-  it('cae a CPU cuando WebGL lanza TypeError', async () => {
+  it('cae a CPU cuando WebAssembly lanza TypeError', async () => {
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new TypeError('Cannot read properties of null');
+      if (backend === 'wasm') throw new TypeError('Cannot read properties of null');
     });
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
     const backends = tf.setBackend.mock.calls.map(c => c[0]);
-    expect(backends).toEqual(['webgl', 'cpu']);
+    expect(backends).toEqual(['wasm', 'cpu']);
   });
 
-  it('cae a CPU cuando WebGL rechaza la promesa', async () => {
+  it('cae a CPU cuando WebAssembly rechaza la promesa', async () => {
     tf.setBackend.mockImplementation((backend) => {
-      if (backend === 'webgl') return Promise.reject(new Error('WebGL fail'));
+      if (backend === 'wasm') return Promise.reject(new Error('WebAssembly fail'));
       return Promise.resolve();
     });
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
     const backends = tf.setBackend.mock.calls.map(c => c[0]);
-    expect(backends).toEqual(['webgl', 'cpu']);
+    expect(backends).toEqual(['wasm', 'cpu']);
   });
 
-  it('nunca intenta webgpu', async () => {
+  it('cae a CPU cuando setBackend devuelve false', async () => {
+    tf.setBackend.mockImplementation(async (backend) => backend !== 'wasm');
+    tf.ready.mockImplementation(async () => {});
+    await loadModel('vgg16');
+    expect(tf.setBackend.mock.calls.map((c) => c[0])).toEqual(['wasm', 'cpu']);
+  });
+
+  it('nunca intenta WebGL ni WebGPU (congelan la página en móviles)', async () => {
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(async () => {});
     await loadModel('vgg16');
     const backends = tf.setBackend.mock.calls.map(c => c[0]);
     expect(backends).not.toContain('webgpu');
+    expect(backends).not.toContain('webgl');
   });
 
   it('carga el modelo correctamente con CPU (fallback)', async () => {
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new Error('WebGL fail');
+      if (backend === 'wasm') throw new Error('WebAssembly fail');
     });
     tf.ready.mockImplementation(async () => {});
     const model = await loadModel('vgg16');
@@ -79,7 +87,7 @@ describe('backend selection', () => {
     expect(model.predict).toBeDefined();
   });
 
-  it('carga el modelo correctamente con WebGL', async () => {
+  it('carga el modelo correctamente con WebAssembly', async () => {
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(async () => {});
     const model = await loadModel('vgg16');
@@ -97,19 +105,19 @@ describe('backend selection', () => {
     expect(tf.setBackend.mock.calls.length).toBe(oldCalls);
   });
 
-  it('ready() se llama tras setBackend cuando WebGL funciona', async () => {
+  it('ready() se llama tras setBackend cuando WebAssembly funciona', async () => {
     const readyMock = vi.fn(async () => {});
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(readyMock);
     await loadModel('vgg16');
-    // webgl → ready (1 llamada a ready)
+    // wasm → ready (1 llamada a ready)
     expect(readyMock).toHaveBeenCalledTimes(1);
   });
 
   it('ready() se llama tras cada setBackend en fallback', async () => {
     const readyMock = vi.fn(async () => {});
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new Error('WebGL fail');
+      if (backend === 'wasm') throw new Error('WebAssembly fail');
     });
     tf.ready.mockImplementation(readyMock);
     await loadModel('vgg16');
@@ -119,13 +127,13 @@ describe('backend selection', () => {
 
   it('setBackend("cpu") nunca lanza', async () => {
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new Error('WebGL fail');
+      if (backend === 'wasm') throw new Error('WebAssembly fail');
     });
     tf.ready.mockImplementation(async () => {});
     await expect(loadModel('vgg16')).resolves.not.toThrow();
   });
 
-  it('predictImage funciona con WebGL', async () => {
+  it('predictImage funciona con WebAssembly', async () => {
     tf.setBackend.mockImplementation(async () => {});
     tf.ready.mockImplementation(async () => {});
     const { predictImage } = await import('../model.js');
@@ -151,7 +159,7 @@ describe('backend selection', () => {
 
   it('predictImage funciona con CPU (fallback)', async () => {
     tf.setBackend.mockImplementation(async (backend) => {
-      if (backend === 'webgl') throw new Error('WebGL fail');
+      if (backend === 'wasm') throw new Error('WebAssembly fail');
     });
     tf.ready.mockImplementation(async () => {});
     const { predictImage } = await import('../model.js');

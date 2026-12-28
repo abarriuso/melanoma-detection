@@ -1,146 +1,104 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { UMBRAL } from '../lib/constants';
+import { loadImage, preparePhoto } from '../lib/image';
+import { predict } from '../lib/inference';
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const asError = (err) => ({ key: err?.key ?? 'errDecode', args: err?.args ?? [] });
 
-export function useImageAnalysis(predictFn) {
-  const [imageURL, setImageURL] = useState(null);
-  const [imageError, setImageError] = useState(false);
-  const [fileError, setFileError] = useState(null);
-  const [predicting, setPredicting] = useState(false);
-  const [predictionError, setPredictionError] = useState(null);
-  const [result, setResult] = useState(null);
-  const [dragActive, setDragActive] = useState(false);
-  const [autoRun, setAutoRun] = useState(false);
-  const runTokenRef = useRef(0);
-  const mountedRef = useRef(true);
+/**
+ * Foto elegida y su análisis.
+ *
+ * El análisis no se lanza a mano: es consecuencia de tener una foto lista y
+ * un modelo cargado. Así, una foto elegida antes de tiempo espera su turno, y
+ * al cambiar de modelo la misma foto se vuelve a analizar sola.
+ */
+export function useImageAnalysis({ modelId, modelReady }) {
+  // { url, real, el }: `real` es la etiqueta del dataset (solo en ejemplos);
+  // `el` es la imagen ya decodificada, null mientras se abre.
+  const [photo, setPhoto] = useState(null);
+  const [photoError, setPhotoError] = useState(null);
+  // Desenlace del último análisis, con la foto y el modelo a los que
+  // pertenece: si alguno cambia, deja de mostrarse al instante.
+  const [outcome, setOutcome] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const pickRef = useRef(0);
+
+  const url = photo?.url;
+  useEffect(() => () => {
+    if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+  }, [url]);
+
+  const selectExample = useCallback(async ({ path, real }) => {
+    const pick = ++pickRef.current;
+    const opening = { url: path, real, el: null };
+    setPhotoError(null);
+    setPhoto(opening);
+    // Se compara con la foto en pantalla, no con el último intento: si
+    // entremedias se elige un fichero inválido, el ejemplo sigue su curso.
+    try {
+      const el = await loadImage(path);
+      setPhoto((now) => (now === opening ? { ...opening, el } : now));
+    } catch (err) {
+      setPhoto((now) => (now === opening ? null : now));
+      if (pick === pickRef.current) setPhotoError(asError(err));
+    }
+  }, []);
+
+  const selectFile = useCallback(async (file) => {
+    if (!file) return;
+    const pick = ++pickRef.current;
+    setPhotoError(null);
+    try {
+      const ready = await preparePhoto(file);
+      if (pick === pickRef.current) setPhoto({ ...ready, real: null });
+      else URL.revokeObjectURL(ready.url); // llegó tarde: ya hay otra foto
+    } catch (err) {
+      if (pick === pickRef.current) setPhotoError(asError(err));
+    }
+  }, []);
+
+  const clear = useCallback(() => {
+    pickRef.current++;
+    setPhoto(null);
+    setPhotoError(null);
+    setOutcome(null);
+  }, []);
+
+  const retry = useCallback(() => {
+    setOutcome(null);
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  const clearImage = useCallback(() => {
-    runTokenRef.current++;
-    if (imageURL?.startsWith('blob:')) URL.revokeObjectURL(imageURL);
-    setImageURL(null);
-    setImageError(false);
-    setFileError(null);
-    setResult(null);
-    setPredicting(false);
-    setPredictionError(null);
-  }, [imageURL]);
-
-  const setImage = useCallback((url, { auto = false } = {}) => {
-    setResult(null);
-    setImageError(false);
-    setFileError(null);
-    setPredictionError(null);
-    setImageURL((prev) => {
-      if (prev && prev.startsWith('blob:') && prev !== url) {
-        URL.revokeObjectURL(prev);
-      }
-      return url;
-    });
-    setAutoRun(auto);
-  }, []);
-
-  const handleFile = useCallback((file) => {
-    if (!file) return;
-    if (!ACCEPTED_TYPES.includes(file.type)) {
-      setFileError({ key: 'errFormat' });
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      const mb = (file.size / (1024 * 1024)).toFixed(1);
-      setFileError({ key: 'errTooBigMB', args: [mb] });
-      return;
-    }
-    const img = new Image();
-    const objectURL = URL.createObjectURL(file);
-    img.onload = () => {
-      const { naturalWidth: w, naturalHeight: h } = img;
-      if (w < 16 || h < 16) {
-        URL.revokeObjectURL(objectURL);
-        setFileError({ key: 'errTooSmallPx', args: [w, h] });
-        return;
-      }
-      if (w > 4096 || h > 4096) {
-        URL.revokeObjectURL(objectURL);
-        setFileError({ key: 'errTooBigPx', args: [w, h] });
-        return;
-      }
-      setFileError(null);
-      setImage(objectURL, { auto: true });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectURL);
-      setFileError({ key: 'errDecode' });
-    };
-    img.src = objectURL;
-  }, [setImage]);
-
-  const analyze = useCallback(async (imgElement, modelId, modelStatus) => {
-    if (!imgElement || modelStatus !== 'ready') return;
-    // Validar dimensiones ANTES de cualquier decodificación a tensor
-    // (fromPixelsAsync materializa el bitmap completo en memoria): una
-    // imagen con dimensiones extremas no debe llegar a TF.js, y una imagen
-    // que el navegador no pudo decodificar (naturalWidth = 0) tampoco.
-    const w = imgElement.naturalWidth;
-    const h = imgElement.naturalHeight;
-    if (!w || !h) {
-      setPredictionError({ key: 'errDecodeRetry' });
-      return;
-    }
-    if (w > 4096 || h > 4096) {
-      setPredictionError({ key: 'errTooBigPx', args: [w, h] });
-      return;
-    }
-    const myToken = ++runTokenRef.current;
-    setPredicting(true);
-    setPredictionError(null);
-    try {
-      const t0 = performance.now();
-      const { raw, calibrated } = await predictFn(imgElement, modelId);
-      const ms = Math.round(performance.now() - t0);
-      if (myToken !== runTokenRef.current || !mountedRef.current) return;
-      const esMaligno = calibrated >= UMBRAL;
-      const logit = Math.log(raw / (1 - raw));
-      setResult({
-        score: calibrated,
-        logit,
-        ms,
-        confidence: esMaligno ? calibrated : 1 - calibrated,
-        esMaligno,
+    if (!photo?.el || !modelReady) return undefined;
+    let current = true;
+    const finish = (rest) => current && setOutcome({ photo, modelId, ...rest });
+    const t0 = performance.now();
+    predict(photo.el, modelId)
+      .then(({ calibrated }) => finish({
+        result: {
+          score: calibrated,
+          isMalignant: calibrated >= UMBRAL,
+          ms: Math.round(performance.now() - t0),
+        },
+      }))
+      .catch((err) => {
+        console.error('Error en la predicción:', err);
+        finish({ error: { key: err?.message === 'timeout' ? 'errTimeout' : 'errAnalyze', args: [] } });
       });
-    } catch (err) {
-      console.error('Error en la predicción:', err);
-      if (mountedRef.current) {
-        setPredictionError({ key: err?.message === 'timeout' ? 'errTimeout' : 'errAnalyze' });
-      }
-    } finally {
-      if (mountedRef.current && myToken === runTokenRef.current) setPredicting(false);
-    }
-  }, [predictFn]);
+    return () => { current = false; };
+  }, [photo, modelReady, modelId, attempt]);
+
+  const settled = outcome && outcome.photo === photo && outcome.modelId === modelId ? outcome : null;
 
   return {
-    imageURL,
-    imageError,
-    fileError,
-    predicting,
-    predictionError,
-    result,
-    dragActive,
-    setDragActive,
-    autoRun,
-    setAutoRun,
-    setImage,
-    setImageError,
-    clearImage,
-    handleFile,
-    analyze,
-    runTokenRef,
-    mountedRef,
+    photo,
+    photoError,
+    result: settled?.result ?? null,
+    analysisError: settled?.error ?? null,
+    selectExample,
+    selectFile,
+    clear,
+    retry,
   };
 }

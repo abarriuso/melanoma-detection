@@ -1,192 +1,195 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import App from '../App.jsx';
+import { loadModel, predict } from '../lib/inference';
+import { preparePhoto } from '../lib/image';
 
-// Mock TF.js antes de cualquier import del módulo
-vi.mock('@tensorflow/tfjs', () => import('../../__mocks__/@tensorflow/tfjs.js'));
+// El worker no existe en jsdom: se controla desde aquí cuándo carga o falla
+// cada modelo y qué responde.
+vi.mock('../lib/inference', () => ({ loadModel: vi.fn(), predict: vi.fn() }));
+vi.mock('../lib/image', async (original) => ({
+  ...(await original()),
+  loadImage: vi.fn(async () => ({ naturalWidth: 300, naturalHeight: 300 })),
+  preparePhoto: vi.fn(),
+}));
+
+const manifest = { malignant: ['melanoma_1.jpg', 'melanoma_2.jpg'], benign: ['melanoma_3.jpg', 'melanoma_4.jpg'] };
+const READY = { backend: 'wasm' };
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+const result = () => screen.getByRole('region', { name: 'Result' });
+const upload = (container, file) =>
+  fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+const jpeg = () => new File([new Uint8Array(100)], 'lesion.jpg', { type: 'image/jpeg' });
 
 describe('App', () => {
   beforeEach(() => {
     localStorage.clear();
-    // Mock fetch para evitar errores de red
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve({}),
-      })
-    );
+    window.history.replaceState(null, '', '/');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => manifest })));
+    loadModel.mockReset().mockResolvedValue(READY);
+    predict.mockReset().mockResolvedValue({ raw: 0.8, calibrated: 0.78 });
+    preparePhoto.mockReset().mockResolvedValue({ url: 'blob:foto', el: {} });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('renderiza el título principal', async () => {
-    const App = (await import('../App.jsx')).default;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('muestra título, botón de subir, modelos y el aviso médico una sola vez', async () => {
     render(<App />);
-    // El título contiene "Melanoma" o "Detección"
-    const heading = screen.getByRole('heading', { level: 1 });
-    expect(heading).toBeInTheDocument();
-    expect(heading.textContent.toLowerCase()).toMatch(/melanoma|detección|lesiones|skin/i);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Melanoma detection');
+    expect(screen.getByRole('button', { name: 'Upload a photo' })).toBeEnabled();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(screen.getAllByText(/not a medical device/i)).toHaveLength(1);
+    await screen.findAllByRole('button', { name: /example photo/i });
   });
 
-  it('renderiza el selector de imagen', async () => {
-    const App = (await import('../App.jsx')).default;
+  it('analiza un ejemplo con un clic y lo compara con su etiqueta real', async () => {
     render(<App />);
-    // Debe haber un botón o input para subir imagen
-    const buttons = screen.getAllByRole('button');
-    expect(buttons.length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyse example photo 1' }));
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+    expect(result()).toHaveTextContent(/true label: malignant\. the model got it right/i);
   });
 
-  it('no hay botón manual de "Analizar imagen": el análisis es automático', async () => {
-    const App = (await import('../App.jsx')).default;
+  it('el nombre de los ejemplos no adelanta la etiqueta', async () => {
     render(<App />);
-    expect(screen.queryByRole('button', { name: /^analizar imagen$/i })).not.toBeInTheDocument();
-  });
-
-  it('sube un archivo válido sin necesitar ningún clic adicional', async () => {
-    // jsdom no soporta blob URLs, y el adaptador de vitest para
-    // createObjectURL lee campos internos del Blob que jsdom 30.1 ya no tiene.
-    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url');
-    try {
-      const App = (await import('../App.jsx')).default;
-      const { container } = render(<App />);
-      const input = container.querySelector('input[type="file"]');
-      const file = new File([new Uint8Array(100)], 'lesion.jpg', { type: 'image/jpeg' });
-      fireEvent.change(input, { target: { files: [file] } });
-      // Se decodifica de forma async (new Image()); solo comprobamos que no
-      // aparece ningún error de tipo/tamaño, es decir, el archivo se acepta.
-      await new Promise((r) => setTimeout(r, 50));
-      expect(create).toHaveBeenCalledWith(file);
-      expect(screen.queryByText(/unsupported format|too large|too small/i)).not.toBeInTheDocument();
-    } finally {
-      create.mockRestore();
+    for (const b of await screen.findAllByRole('button', { name: /example photo/i })) {
+      expect(b).not.toHaveAccessibleName(/malignant|benign/i);
     }
   });
 
-  it('incluye la etiqueta de inferencia local', async () => {
-    const App = (await import('../App.jsx')).default;
-    render(<App />);
-    // Debe mencionar que es client-side
-    const body = document.body.textContent;
-    expect(body.toLowerCase()).toMatch(/browser|local|client/i);
+  it('una foto elegida mientras carga el modelo espera y se analiza sola', async () => {
+    const load = deferred();
+    loadModel.mockReturnValue(load.promise);
+    const { container } = render(<App />);
+    upload(container, jpeg());
+    expect(await within(result()).findByText('Photo ready')).toBeInTheDocument();
+    expect(predict).not.toHaveBeenCalled();
+
+    await act(async () => load.resolve(READY));
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+    expect(predict).toHaveBeenCalledTimes(1);
   });
 
-  it('arranca en inglés y cambia a español con el botón de idioma (y lo recuerda)', async () => {
-    const App = (await import('../App.jsx')).default;
+  it('cambiar de modelo conserva la foto y la vuelve a analizar', async () => {
+    predict.mockImplementation(async (_, id) => ({ calibrated: id === 'vgg16' ? 0.2 : 0.78 }));
     const { container } = render(<App />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/melanoma detection/i);
-    expect(document.documentElement.lang).toBe('en');
+    upload(container, jpeg());
+    await within(result()).findByText('Malignant', { selector: '.answer' });
 
-    // Un error ya visible también cambia de idioma: se guarda como clave.
-    const input = container.querySelector('input[type="file"]');
-    fireEvent.change(input, { target: { files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] } });
+    fireEvent.click(screen.getByRole('radio', { name: 'VGG16' }));
+    expect(screen.getByAltText('Your photo')).toBeInTheDocument();
+    expect(await within(result()).findByText('Benign', { selector: '.answer' })).toBeInTheDocument();
+    expect(predict).toHaveBeenLastCalledWith(expect.anything(), 'vgg16');
+    expect(preparePhoto).toHaveBeenCalledTimes(1);
+  });
+
+  it('una respuesta que llega tarde del modelo anterior no pisa a la nueva', async () => {
+    const late = deferred();
+    predict.mockImplementation((_, id) => (id === 'vgg16' ? Promise.resolve({ calibrated: 0.2 }) : late.promise));
+    const { container } = render(<App />);
+    upload(container, jpeg());
+    await within(result()).findByText('Analysing…');
+    fireEvent.click(screen.getByRole('radio', { name: 'VGG16' }));
+    await within(result()).findByText('Benign', { selector: '.answer' });
+    await act(async () => late.resolve({ calibrated: 0.99 }));
+    expect(within(result()).getByText('Benign', { selector: '.answer' })).toBeInTheDocument();
+  });
+
+  it('si falla la descarga, los modelos siguen activos y otro modelo sirve de salida', async () => {
+    loadModel.mockImplementation((id) => (id === 'vgg16' ? Promise.resolve(READY) : Promise.reject(new Error('red'))));
+    const { container } = render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/EfficientNetV2S could not be downloaded/i);
+    screen.getAllByRole('radio').forEach((r) => expect(r).toBeEnabled());
+
+    upload(container, jpeg());
+    await within(result()).findByText(/when a model loads/i);
+    fireEvent.click(screen.getByRole('radio', { name: 'VGG16' }));
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('«Retry» vuelve a descargar sin recargar la página ni perder la foto', async () => {
+    loadModel.mockRejectedValueOnce(new Error('red'));
+    const { container } = render(<App />);
+    upload(container, jpeg());
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+    expect(loadModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('si falla el análisis se puede repetir', async () => {
+    predict.mockRejectedValueOnce(new Error('boom'));
+    const { container } = render(<App />);
+    upload(container, jpeg());
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyse again' }));
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+  });
+
+  it('quitar la foto vacía el resultado y devuelve el foco al botón de subir', async () => {
+    const { container } = render(<App />);
+    upload(container, jpeg());
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove photo' }));
+    expect(result()).toBeEmptyDOMElement();
+    expect(screen.getByRole('button', { name: 'Upload a photo' })).toHaveFocus();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:foto');
+  });
+
+  it('acepta una foto soltada en cualquier punto de la página', async () => {
+    render(<App />);
+    const dataTransfer = { types: ['Files'], files: [jpeg()] };
+    fireEvent.dragOver(document.body, { dataTransfer });
+    expect(screen.getByText('Drop the photo to analyse it')).toBeInTheDocument();
+    fireEvent.drop(document.body, { dataTransfer });
+    expect(await within(result()).findByText('Malignant', { selector: '.answer' })).toBeInTheDocument();
+  });
+
+  it('?sample= abre la página con ese ejemplo; un nombre desconocido se ignora', async () => {
+    window.history.replaceState(null, '', '/?sample=melanoma_3.jpg');
+    const { unmount } = render(<App />);
+    await within(result()).findByText(/true label: benign/i);
+    unmount();
+    window.history.replaceState(null, '', '/?sample=../../otro.jpg');
+    render(<App />);
+    await screen.findAllByRole('button', { name: /example photo/i });
+    expect(result()).toBeEmptyDOMElement();
+  });
+
+  it('cambia a español (también un error ya visible) y lo recuerda', async () => {
+    preparePhoto.mockRejectedValue(Object.assign(new Error(), { key: 'errFormat', args: [] }));
+    const { container } = render(<App />);
+    expect(document.documentElement.lang).toBe('en');
+    upload(container, new File(['x'], 'a.pdf', { type: 'application/pdf' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/unsupported format/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /ver en español/i }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/detección de melanoma/i);
-    expect(screen.getByRole('alert')).toHaveTextContent(/formato no soportado/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Ver en español' }));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Detección de melanoma');
+    expect(screen.getByRole('alert')).toHaveTextContent(/formato no admitido/i);
     expect(document.documentElement.lang).toBe('es');
     expect(localStorage.getItem('lang')).toBe('es');
   });
 
-  it('respeta el idioma guardado', async () => {
-    localStorage.setItem('lang', 'es');
-    const App = (await import('../App.jsx')).default;
+  it('el aviso da los falsos negativos del modelo elegido', async () => {
     render(<App />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/detección de melanoma/i);
-    expect(screen.getByRole('button', { name: /read in english/i })).toBeInTheDocument();
+    expect(screen.getByText(/EfficientNetV2S missed 37 of 371 melanomas \(10%\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'VGG16' }));
+    expect(await screen.findByText(/VGG16 missed 65 of 371 melanomas \(18%\)/)).toBeInTheDocument();
   });
 
-  it('rechaza un archivo de tipo no soportado', async () => {
-    const App = (await import('../App.jsx')).default;
-    const { container } = render(<App />);
-    const input = container.querySelector('input[type="file"]');
-    const file = new File(['contenido'], 'lesion.pdf', { type: 'application/pdf' });
-    fireEvent.change(input, { target: { files: [file] } });
-    expect(await screen.findByRole('alert')).toHaveTextContent(/unsupported format/i);
-  });
-
-  it('rechaza un archivo que supera el tamaño máximo', async () => {
-    const App = (await import('../App.jsx')).default;
-    const { container } = render(<App />);
-    const input = container.querySelector('input[type="file"]');
-    const big = new File([new Uint8Array(11 * 1024 * 1024)], 'lesion.jpg', { type: 'image/jpeg' });
-    fireEvent.change(input, { target: { files: [big] } });
-    expect(await screen.findByRole('alert')).toHaveTextContent(/too large/i);
-  });
-
-  it('habilita los tres modelos en el selector (todos con pesos publicados)', async () => {
-    const App = (await import('../App.jsx')).default;
+  it('usa el modelo por defecto si el guardado ya no existe', async () => {
+    localStorage.setItem('modelId', '"modelo_inexistente"');
     render(<App />);
-    // findByRole: re-query + timeout explícito de 3 s. La cadena async de
-    // carga del modelo (backend → pesos → warmup) son 6+ microtasks y con
-    // CPU contendida (CI) el timeout por defecto de 1 s se agotaba de forma
-    // intermitente.
-    const vgg16Radio = await screen.findByRole('radio', { name: /vgg16/i }, { timeout: 3000 });
-    const resnetRadio = await screen.findByRole('radio', { name: /resnet50v2/i }, { timeout: 3000 });
-    const efficientnetRadio = await screen.findByRole('radio', { name: /efficientnetv2s/i }, { timeout: 3000 });
-    // Los radios se habilitan cuando el modelo termina de cargar (async).
-    await waitFor(() => {
-      expect(vgg16Radio).toBeEnabled();
-      expect(resnetRadio).toBeEnabled();
-      expect(efficientnetRadio).toBeEnabled();
-    }, { timeout: 3000 });
-  });
-
-  it('usa el modelo por defecto (EfficientNetV2S) si el modelId guardado no existe', async () => {
-    localStorage.setItem('modelId', 'modelo_inexistente');
-    const App = (await import('../App.jsx')).default;
-    render(<App />);
-    const efficientnetRadio = screen.getByRole('radio', { name: /efficientnetv2s/i });
-    expect(efficientnetRadio).toBeChecked();
-  });
-
-  it('Enter sobre un enlace enfocado no dispara el análisis ni cancela la navegación (F-02)', async () => {
-    // jsdom no decodifica imágenes ni soporta blob URLs: se simulan para
-    // que handleFile complete y la app llegue al estado "imagen cargada".
-    const RealImage = globalThis.Image;
-    const realCreate = URL.createObjectURL;
-    const realRevoke = URL.revokeObjectURL;
-    globalThis.Image = class {
-      constructor() {
-        this.naturalWidth = 224;
-        this.naturalHeight = 224;
-      }
-      set src(_) {
-        setTimeout(() => this.onload?.(), 0);
-      }
-    };
-    URL.createObjectURL = vi.fn(() => 'blob:mock-url');
-    URL.revokeObjectURL = vi.fn();
-    try {
-      const App = (await import('../App.jsx')).default;
-      const { container } = render(<App />);
-      const input = container.querySelector('input[type="file"]');
-      const file = new File([new Uint8Array(100)], 'lesion.jpg', { type: 'image/jpeg' });
-      fireEvent.change(input, { target: { files: [file] } });
-      // Esperar a que el preview aparezca = imageURL cargada, atajo armado.
-      await screen.findByAltText(/dermoscopic lesion/i, {}, { timeout: 3000 });
-
-      // Enter sobre un enlace: el atajo global debe ignorarlo.
-      // (Nombre exacto: el footer tiene otro enlace "Source code".)
-      const link = screen.getByRole('link', { name: 'Code' });
-      link.focus();
-      const linkDefaultAllowed = fireEvent.keyDown(link, { key: 'Enter' });
-      expect(linkDefaultAllowed).toBe(true); // sin preventDefault: navegación intacta
-
-      // Enter sobre un role="button" sin handler propio: igualmente ignorado
-      // (el dropzone real sí tiene handler propio y hace su preventDefault
-      // legítimo para abrir el selector de archivos).
-      const dummy = document.createElement('div');
-      dummy.setAttribute('role', 'button');
-      document.body.appendChild(dummy);
-      const roleButtonDefaultAllowed = fireEvent.keyDown(dummy, { key: 'Enter' });
-      expect(roleButtonDefaultAllowed).toBe(true);
-      dummy.remove();
-
-      // Control: con el foco fuera de interactivos el atajo sigue armado.
-      const bodyDefaultAllowed = fireEvent.keyDown(document.body, { key: 'Enter' });
-      expect(bodyDefaultAllowed).toBe(false); // preventDefault aplicado
-    } finally {
-      globalThis.Image = RealImage;
-      URL.createObjectURL = realCreate;
-      URL.revokeObjectURL = realRevoke;
-    }
+    expect(screen.getByRole('radio', { name: 'EfficientNetV2S' })).toBeChecked();
+    await screen.findAllByRole('button', { name: /example photo/i });
   });
 });

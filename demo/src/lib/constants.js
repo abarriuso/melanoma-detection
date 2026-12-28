@@ -5,17 +5,25 @@ export const DATASET_URL =
   'https://www.kaggle.com/datasets/hasnainjaved/melanoma-skin-cancer-dataset-of-10000-images';
 
 // Segundo dataset (CC0), solo para variar las miniaturas de ejemplo del
-// panel 1 — el modelo no se entrena con él. Ver scripts/download_examples_dataset.ps1.
+// galería — el modelo no se entrena con él. Ver scripts/download_examples_dataset.ps1.
 export const EXAMPLES_DATASET2_NAME = 'Melanoma Detection Dataset (ISIC 2017)';
 export const EXAMPLES_DATASET2_URL =
   'https://www.kaggle.com/datasets/wanderdust/skin-lesion-analysis-toward-melanoma-detection';
 
 export const UMBRAL = 0.5;
 
+// Tamaño del conjunto de test limpio, por clase (774 imágenes en total).
+export const TEST_MALIGNANT = 371;
+export const TEST_BENIGN = 403;
+
 // Métricas sobre el conjunto de test limpio (774 imágenes, tras excluir 226
 // duplicadas o cuasi-duplicadas detectadas en train). Las cifras corresponden
 // a la evaluación documentada en README.md; no implican que un modelo sea
 // categóricamente mejor que los demás.
+//   fn: melanomas del test clasificados como benignos (falsos negativos)
+//   fp: lesiones benignas clasificadas como malignas (falsos positivos)
+// Es la única copia de estas cifras en la web: al publicar pesos nuevos basta
+// con actualizar aquí temperatura y métricas (un test comprueba que cuadran).
 export const MODELS = [
   {
     id: 'efficientnetv2s',
@@ -29,6 +37,8 @@ export const MODELS = [
     accuracy: 0.871,
     sens: 0.9,
     spec: 0.844,
+    fn: 37,
+    fp: 63,
   },
   {
     id: 'resnet50v2',
@@ -42,6 +52,8 @@ export const MODELS = [
     accuracy: 0.891,
     sens: 0.846,
     spec: 0.933,
+    fn: 57,
+    fp: 27,
   },
   {
     id: 'vgg16',
@@ -55,6 +67,8 @@ export const MODELS = [
     accuracy: 0.885,
     sens: 0.825,
     spec: 0.94,
+    fn: 65,
+    fp: 24,
   },
 ];
 
