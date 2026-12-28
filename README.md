@@ -17,7 +17,7 @@ the user's browser.
 
 | Desktop | Mobile |
 |:---:|:---:|
-| <img src="docs/screenshots/demo.jpg" width="560" alt="The demo after analysing an example image: the lesion, the result (malignant, 78.3 %) and the three models to choose from"> | <img src="docs/screenshots/demo-mobile.jpg" width="250" alt="The demo on a phone, with the result for the same image"> |
+| <img src="docs/screenshots/demo.jpg" width="560" alt="The demo after analysing an example photo: the result (malignant, 81 out of 100, which matches the true label), six example photos and the three models to choose from"> | <img src="docs/screenshots/demo-mobile.jpg" width="250" alt="The demo on a phone, with the result for the same image"> |
 
 <sub>A malignant image from the test set, classified by EfficientNetV2S in the browser. The demo comes with examples: there is no need to upload a photo.</sub>
 
@@ -213,8 +213,8 @@ flowchart LR
     CI["Actions<br/>lint · tests · build"] --> PAGES["GitHub Pages<br/>app + model.json + .bin shards"]
   end
   subgraph browser["User's browser — nothing is uploaded"]
-    IMG["Image chosen by the user<br/>type and size checked"] --> PRE["resize 224×224 · ÷255"]
-    PRE --> TF["TensorFlow.js<br/>WebGL, CPU fallback"]
+    IMG["Image chosen by the user<br/>large photos are reduced"] --> PRE["resize 224×224 · ÷255"]
+    PRE --> TF["TensorFlow.js<br/>WebAssembly in a worker, CPU fallback"]
     TF --> CAL["calibration<br/>σ(logit / T)"]
     CAL --> UI["Result and notice<br/>English / Spanish"]
   end
@@ -229,8 +229,10 @@ flowchart LR
 
 The `.keras` model is converted to TF.js with `uint8` quantisation (the default
 one weighs ~21 MB) and served as static files. The app uses React 19 + Vite, with
-tensor memory management (`tf.tidy` + `dispose`) and validation of the uploaded
-image (type and size). The interface is available in English and Spanish.
+tensor memory management (`tf.tidy` + `dispose`). The model runs in a *Web
+Worker* so the page stays responsive on phones, and large photos are reduced to
+1,024 px before they are analysed. The interface is available in English and
+Spanish.
 
 ## Repository layout
 

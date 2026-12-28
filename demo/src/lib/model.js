@@ -1,28 +1,28 @@
+// Carga de modelos e inferencia. Se ejecuta dentro del worker
+// (inference.worker.js); la interfaz habla con él a través de inference.js.
 import * as tf from '@tensorflow/tfjs';
 import { getModel } from './constants';
 
 const BASE = import.meta.env.BASE_URL;
 const modelCache = new Map();
 const metaCache = new Map();
+// Último oyente de progreso por modelo: si se vuelve a un modelo que aún se
+// está descargando, la descarga en curso informa a quien preguntó el último.
+const progressListeners = new Map();
 let activeModelId = 'efficientnetv2s';
-
-function disposeEntry(entry) {
-  // La caché guarda la Promise mientras el modelo carga y el modelo
-  // resuelto después; hay que disponer ambos casos.
-  if (entry instanceof Promise) {
-    entry.then((m) => m?.dispose?.()).catch(() => {});
-  } else {
-    entry?.dispose?.();
-  }
-}
+// Último modelo pedido: si el usuario cambia mientras otro descarga, el que
+// termina tarde no debe expulsar de la caché al que está en uso.
+let lastRequestedId = null;
 
 /**
- * Libera los pesos (GPU/CPU) de un modelo cacheado y lo saca de la caché.
+ * Libera los pesos de un modelo cacheado y lo saca de la caché.
  * @param {string} id
  */
 export function disposeModel(id) {
+  // Mientras carga, la caché guarda la Promise: basta con sacarla, porque al
+  // terminar loadModel ve que ya no está y libera el modelo él mismo.
   const entry = modelCache.get(id);
-  if (entry) disposeEntry(entry);
+  if (entry && !(entry instanceof Promise)) entry.dispose?.();
   modelCache.delete(id);
   metaCache.delete(id);
 }
@@ -31,17 +31,22 @@ let backendPromise = null;
 async function ensureBackend() {
   if (backendPromise) return backendPromise;
   backendPromise = (async () => {
-    // Intentar WebGL (GPU). TF.js no tiene webgpu instalado.
+    // WebAssembly y no WebGL: da el mismo resultado sin compilar shaders (en
+    // un móvil modesto congelaba la página varios segundos), sin depender de
+    // la memoria de la GPU y también en segundo plano en Safari, donde TF.js
+    // no admite WebGL dentro de un worker.
     try {
-      await tf.setBackend('webgl');
+      if (await tf.setBackend('wasm') === false) throw new Error('wasm no disponible');
       await tf.ready();
       return;
     } catch {
-      // Si falla WebGL (entorno sin GPU), usar CPU
+      // Sin WebAssembly (p. ej. iPhone en modo de aislamiento): JavaScript puro.
     }
     await tf.setBackend('cpu');
     await tf.ready();
   })();
+  // Un arranque fallido no se recuerda: "Reintentar" debe poder repetirlo.
+  backendPromise.catch(() => { backendPromise = null; });
   return backendPromise;
 }
 
@@ -63,6 +68,8 @@ export async function loadModel(modelId, onProgress) {
   const id = modelId || activeModelId;
   const entry = getModel(id);
   if (!entry) return Promise.reject(new Error(`Modelo "${id}" no encontrado en el registro`));
+  lastRequestedId = id;
+  if (onProgress) progressListeners.set(id, onProgress);
 
   const cached = modelCache.get(id);
   if (cached) {
@@ -78,25 +85,35 @@ export async function loadModel(modelId, onProgress) {
     }
   }
 
-  const url = `${BASE}${entry.path}`;
-  const promise = ensureBackend().then(async () => {
-    const model = await tf.loadLayersModel(url, { onProgress });
-    // Warmup: la primera inferencia real de un modelo grande compila los
-    // shaders WebGL sobre la marcha, lo que puede tardar varios segundos
-    // (más en GPUs débiles). Lo hacemos aquí, mientras el modelo todavía
-    // se muestra como "cargando", para que el usuario no lo note al pulsar
-    // "Analizar imagen" por primera vez.
+  // La versión en la URL (TF.js la propaga a los shards) evita que un móvil
+  // con el modelo anterior en caché mezcle pesos viejos y nuevos.
+  const url = `${BASE}${entry.path}?v=${entry.version}`;
+  const load = async () => {
+    await ensureBackend();
+    const model = await tf.loadLayersModel(url, {
+      onProgress: (fraction) => progressListeners.get(id)?.(fraction),
+    });
+    // Primera pasada en vacío, mientras el modelo aún se muestra como
+    // «cargando»: reserva memoria y deja los pesos preparados, para que el
+    // primer análisis de verdad no pague ese coste.
     try {
       const warm = tf.tidy(() => model.predict(tf.zeros([1, 224, 224, 3])));
       await warm.data();
       warm.dispose();
     } catch {
       // Si el warmup falla, la inferencia real lo intentará de nuevo
-      // (y su propio error se gestiona en predictImage/analizar).
+      // (y su propio error se gestiona en predictImage/useImageAnalysis).
     }
     if (modelCache.get(id) !== promise) {
       // La entrada fue reemplazada o expulsada mientras cargaba: este
       // modelo ya no es el activo, disponerlo para no fugar sus pesos.
+      model.dispose?.();
+      return model;
+    }
+    if (lastRequestedId !== id) {
+      // Mientras descargaba se pidió otro modelo: se libera este y se deja
+      // en paz al que está en uso.
+      modelCache.delete(id);
       model.dispose?.();
       return model;
     }
@@ -108,19 +125,20 @@ export async function loadModel(modelId, onProgress) {
     // Guardar el modelo resuelto (no la Promise) para poder disponerlo.
     modelCache.set(id, model);
     // Política de caché: conservar solo el modelo activo. Los tres modelos
-    // juntos suman ~60 MB de pesos residentes en GPU, así que al terminar
+    // juntos suman ~60 MB de pesos residentes en memoria, así que al terminar
     // de cargar uno se dispone cualquier otro que hubiera en caché.
     for (const otherId of [...modelCache.keys()]) {
       if (otherId !== id) disposeModel(otherId);
     }
     return model;
-  }, (err) => {
-    modelCache.delete(id);
-    metaCache.delete(id);
-    throw err;
-  });
-
+  };
+  const promise = load();
   modelCache.set(id, promise);
+  // Una carga fallida (red caída, shard que no llega) sale de la caché: si la
+  // promesa rechazada se quedara, reintentar devolvería siempre el mismo error.
+  promise.catch(() => {
+    if (modelCache.get(id) === promise) disposeModel(id);
+  });
   return promise;
 }
 
@@ -141,47 +159,19 @@ export function getBackend() {
   return tf.getBackend();
 }
 
-// ¿El renderer WebGL es software (sin aceleración por hardware)?
-// SwiftShader (Chrome/Edge), llvmpipe (Linux/Mesa) y el Microsoft Basic
-// Render Driver son los rasterizadores software habituales: con cualquiera
-// de ellos una VGG16 pasa de ~0,2 s a minutos por análisis.
-export function isSoftwareRenderer(renderer) {
-  if (!renderer) return false;
-  return /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(renderer);
-}
-
-// Inspecciona el contexto WebGL real del navegador para poder avisar al
-// usuario si tiene la aceleración gráfica desactivada. No lanza nunca:
-// en entornos sin canvas (tests) devuelve `supported: false`.
-export function getGpuInfo() {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return { supported: false, renderer: null, software: false };
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = dbg
-      ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)
-      : gl.getParameter(gl.RENDERER) || '';
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return { supported: true, renderer, software: isSoftwareRenderer(renderer) };
-  } catch {
-    return { supported: false, renderer: null, software: false };
-  }
-}
-
 /**
  * Clasifica una imagen.
- * @param {HTMLImageElement} imgElement
+ * @param {{data: Uint8Array, width: number, height: number}} image - píxeles RGBA
  * @param {string} [modelId] - opcional, usa activo si no se pasa
  * @returns {Promise<{raw: number, calibrated: number}>}
  */
-export async function predictImage(imgElement, modelId) {
+export async function predictImage(image, modelId) {
   const id = modelId || activeModelId;
   const model = await loadModel(id);
   const meta = metaCache.get(id) || getModel(id);
   const temperature = meta.temperature ?? null;
 
-  const pixels = await tf.browser.fromPixelsAsync(imgElement);
+  const pixels = await tf.browser.fromPixelsAsync(image);
   let input;
   let output;
   try {

@@ -1,32 +1,22 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { getModel, GITHUB_USER, REPO_NAME, UMBRAL } from './lib/constants';
+import { useCallback, useEffect, useRef } from 'react';
+import { getModel, GITHUB_USER, REPO_NAME, TEST_MALIGNANT } from './lib/constants';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useModel } from './hooks/useModel';
 import { useImageAnalysis } from './hooks/useImageAnalysis';
-import Hero from './components/Hero';
-import ModelStatusBar from './components/ModelStatusBar';
-import GpuWarning from './components/GpuWarning';
-import Dropzone from './components/Dropzone';
-import ResultCard from './components/ResultCard';
-import ModelSelector from './components/ModelSelector';
+import { useExamples } from './hooks/useExamples';
+import { useFileDrop } from './hooks/useFileDrop';
+import { registerServiceWorker } from './lib/pwa';
+import UploadButton from './components/UploadButton';
+import ResultPanel from './components/ResultPanel';
+import ModelPicker from './components/ModelPicker';
 import ExampleGallery from './components/ExampleGallery';
+import ModelTable from './components/ModelTable';
 import Footer from './components/Footer';
 import ErrorBoundary from './ErrorBoundary';
 import I18nProvider from './i18n/I18nProvider';
 import { useI18n } from './i18n/context';
-import './App.css';
 
-const BASE = import.meta.env.BASE_URL;
-
-function shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
+const REPO_URL = `https://github.com/${GITHUB_USER}/${REPO_NAME}`;
 
 export default function App() {
   return (
@@ -36,324 +26,137 @@ export default function App() {
   );
 }
 
-function AppContent() {
+function Header() {
   const { lang, setLang, t } = useI18n();
-  // Los errores llegan como { key, args } y se traducen al pintarlos, así
-  // cambiar de idioma también cambia un mensaje que ya está en pantalla.
-  const errorText = (err) => t(err.key, ...(err.args ?? []));
+  const other = lang === 'en' ? 'es' : 'en';
+  return (
+    <header className="header">
+      <nav aria-label={t('navLabel')}>
+        <a href={REPO_URL} target="_blank" rel="noreferrer">{t('navCode')}</a>
+        <a
+          href={`${REPO_URL}/blob/main/notebooks/entrenamiento_conjunto_kaggle.ipynb`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('navNotebook')}
+        </a>
+      </nav>
+      <button
+        type="button"
+        className="link-btn"
+        lang={other}
+        aria-label={t('switchToLabel')}
+        onClick={() => setLang(other)}
+      >
+        {t('switchTo')}
+      </button>
+    </header>
+  );
+}
 
-  // --- Persistencia ---
-  const [modelId, setModelId] = useLocalStorage('modelId', 'efficientnetv2s');
-  const storedModel = getModel(modelId);
-  const validModelId = storedModel.auc != null ? modelId : 'efficientnetv2s';
+function AppContent() {
+  const { t } = useI18n();
 
-  // Corregir modelId inválido en localStorage (sin setState durante render)
-  useEffect(() => {
-    if (validModelId !== modelId) setModelId(validModelId);
-  }, [validModelId, modelId, setModelId]);
+  // getModel devuelve el modelo por defecto si el id guardado ya no existe.
+  const [storedId, setStoredId] = useLocalStorage('modelId', 'efficientnetv2s');
+  const model = getModel(storedId);
 
-  // --- Modelo ---
-  const { modelStatus, progress, backend, slowGpu, predict } = useModel(validModelId);
-
-  // --- Imagen / Análisis ---
+  const { status, progress, slow, retry: retryModel } = useModel(model.id);
   const {
-    imageURL,
-    imageError,
-    fileError,
-    predicting,
-    predictionError,
+    photo,
+    photoError,
     result,
-    dragActive,
-    setDragActive,
-    autoRun,
-    setAutoRun,
-    setImage,
-    setImageError,
-    clearImage,
-    handleFile,
-    analyze,
-  } = useImageAnalysis(predict);
-
-  // --- Refs ---
-  const imgRef = useRef(null);
-  const inputRef = useRef(null);
-  const analizarRef = useRef(null);
-  const pendingAutoRef = useRef(false);
-  const manifestRef = useRef(null);
-
-  // --- Motion preferences ---
-  const prefersReducedMotion = useReducedMotion();
-  const fadeUp = prefersReducedMotion
-    ? {}
-    : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -6 }, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } };
-
-  // --- Ejemplos ---
-  const [examples, setExamples] = useState([]);
-  const [hasExamplesDataset2, setHasExamplesDataset2] = useState(false);
-
-  const pickExamples = useCallback((d, { random = false } = {}) => {
-    const pickN = (arr, real, n = 3) => {
-      const pool = random ? shuffle(arr) : arr;
-      return pool.slice(0, n).map((name) => ({ real, path: `${BASE}samples/${real}/${name}` }));
-    };
-    return [...pickN(d.malignant, 'malignant'), ...pickN(d.benign, 'benign')];
-  }, []);
-
-  const rotateExamples = useCallback(() => {
-    if (manifestRef.current) setExamples(pickExamples(manifestRef.current, { random: true }));
-  }, [pickExamples]);
-
-  // --- Carga manifest + resolución ?sample= ---
-  useEffect(() => {
-    let mounted = true;
-    fetch(`${BASE}samples/manifest.json`)
-      .then((r) => { if (!r.ok) throw new Error(`manifest ${r.status}`); return r.json(); })
-      .then((d) => {
-        if (!mounted) return;
-        manifestRef.current = d;
-        setExamples(pickExamples(d));
-        setHasExamplesDataset2(
-          (d.malignant || []).some((f) => f.startsWith('isic17_')) ||
-          (d.benign || []).some((f) => f.startsWith('isic17_')),
-        );
-
-        const params = new URLSearchParams(window.location.search);
-        const wanted = params.get('sample');
-        if (!wanted) return;
-        const valid = /^(melanoma|isic17)_[\w-]+\.(jpe?g|png|webp)$/i.test(wanted);
-        if (!valid) return;
-        if (!d.malignant || !d.benign) return;
-        const real = d.malignant.includes(wanted) ? 'malignant' : d.benign.includes(wanted) ? 'benign' : null;
-        if (!real) return;
-        setImage(`${BASE}samples/${real}/${wanted}`, { auto: true });
-      })
-      .catch(() => mounted && setExamples([]));
-    return () => { mounted = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [BASE]);
-
-  // --- Análisis ---
-  const imagenLista = useCallback(() => !!imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0, []);
-
-  const analizar = useCallback(async () => {
-    if (!imagenLista() || modelStatus !== 'ready') return;
-    await analyze(imgRef.current, validModelId, modelStatus);
-  }, [imagenLista, modelStatus, analyze, validModelId]);
-  analizarRef.current = analizar;
-
-  // Retry auto-analysis cuando el modelo termina de cargar
-  useEffect(() => {
-    if (modelStatus === 'ready' && pendingAutoRef.current && imageURL) {
-      pendingAutoRef.current = false;
-      analizar();
-    }
-  }, [modelStatus, imageURL, analizar]);
-
-  const onImgLoad = () => {
-    if (autoRun) {
-      setAutoRun(false);
-      if (modelStatus === 'ready') {
-        analizar();
-      } else {
-        pendingAutoRef.current = true;
-      }
-    }
-  };
-
-  // --- Drag & Drop ---
-  const onDrop = (e) => {
-    e.preventDefault();
-    setDragActive(false);
-    handleFile(e.dataTransfer.files?.[0]);
-  };
-  const onDragOver = (e) => { e.preventDefault(); if (!dragActive) setDragActive(true); };
-
-  // --- Atajo de teclado global ---
-  const imageURLRef = useRef(null);
-  const imageErrorRef = useRef(false);
-  const predictingRef = useRef(false);
-  imageURLRef.current = imageURL;
-  imageErrorRef.current = imageError;
-  predictingRef.current = predicting;
+    analysisError,
+    selectExample,
+    selectFile,
+    clear,
+    retry: retryAnalysis,
+  } = useImageAnalysis({ modelId: model.id, modelReady: status === 'ready' });
+  const { examples, rotate, hasDataset2 } = useExamples(selectExample);
+  const dragging = useFileDrop(selectFile);
 
   useEffect(() => {
-    const onKey = (e) => {
-      if (e.key !== 'Enter') return;
-      const t = e.target;
-      // Excluir cualquier interactivo enfocado: Enter sobre un enlace o un
-      // role="button" (p. ej. el dropzone) debe conservar su comportamiento
-      // nativo, no disparar el análisis ni cancelar la navegación.
-      if (t?.matches?.('input, textarea, [contenteditable="true"], button, a, [role="button"]')) return;
-      if (!imageURLRef.current || imageErrorRef.current || predictingRef.current) return;
-      e.preventDefault();
-      analizarRef.current?.();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+    if (status !== 'loading') registerServiceWorker();
+  }, [status]);
 
-  // --- Cambio de modelo ---
-  const handleModelChange = useCallback((id) => {
-    if (id !== validModelId) {
-      setModelId(id);
-      clearImage();
-    }
-  }, [validModelId, setModelId, clearImage]);
+  // Al elegir una foto, el resultado se lleva a la vista. En el móvil se pone
+  // arriba del todo, para que quepan debajo la escala y las demás fotos; en
+  // pantallas anchas ya suele verse y `nearest` no mueve nada.
+  const panelRef = useRef(null);
+  const uploadRef = useRef(null);
+  const photoUrl = photo?.url;
+  useEffect(() => {
+    if (!photoUrl) return;
+    const is = (query) => !!window.matchMedia?.(query).matches;
+    panelRef.current?.scrollIntoView?.({
+      block: is('(max-width: 47.99rem)') ? 'start' : 'nearest',
+      behavior: is('(prefers-reduced-motion: reduce)') ? 'auto' : 'smooth',
+    });
+  }, [photoUrl]);
 
-  // --- Selección de ejemplo ---
-  const handleExampleSelect = useCallback((path) => {
-    if (path === 'rotate') {
-      rotateExamples();
-    } else {
-      setImage(path, { auto: true });
-    }
-  }, [rotateExamples, setImage]);
+  const handleClear = useCallback(() => {
+    clear();
+    // El botón pulsado desaparece: el foco pasa a la siguiente acción útil.
+    uploadRef.current?.focus();
+  }, [clear]);
+
+  const missedPct = Math.round((model.fn / TEST_MALIGNANT) * 100);
 
   return (
-    <>
-      {/* Grano de papel: SVG inline (la CSP no admite data: en img-src,
-          así que no puede ser background-image). */}
-      <div className="grain-overlay" aria-hidden="true">
-        <svg width="100%" height="100%">
-          <filter id="paper-grain">
-            <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" stitchTiles="stitch" />
-            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.05 0" />
-          </filter>
-          <rect width="100%" height="100%" filter="url(#paper-grain)" />
-        </svg>
-      </div>
+    <div className="page">
+      <a href="#main-content" className="skip-link">{t('skipLink')}</a>
+      <Header />
 
-      <div className="app" aria-busy={modelStatus === 'loading'}>
-        <a href="#main-content" className="skip-link">{t('skipLink')}</a>
-
-        <header className="masthead">
-          <span className="masthead-brand">
-            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
-              <circle cx="7.5" cy="7.5" r="6.2" stroke="currentColor" strokeWidth="1.2" />
-              <path d="M7.5 1.3v2.4M7.5 11.3v2.4M1.3 7.5h2.4M11.3 7.5h2.4" stroke="currentColor" strokeWidth="1" />
-            </svg>
-            melanoma-detection
-          </span>
-          <nav className="toplinks" aria-label={t('codeLinks')}>
-            <a href={`https://github.com/${GITHUB_USER}/${REPO_NAME}/blob/main/notebooks/entrenamiento_conjunto_kaggle.ipynb`} target="_blank" rel="noreferrer">
-              Notebook
-            </a>
-            <a href={`https://github.com/${GITHUB_USER}/${REPO_NAME}`} target="_blank" rel="noreferrer">
-              {t('navCode')}
-            </a>
-            <button
-              type="button"
-              className="lang-switch"
-              lang={lang === 'en' ? 'es' : 'en'}
-              aria-label={t('switchToLabel')}
-              onClick={() => setLang(lang === 'en' ? 'es' : 'en')}
-            >
-              {t('switchTo')}
-            </button>
-          </nav>
-        </header>
-
-        <Hero modelName={getModel(validModelId).name} auc={getModel(validModelId).auc} />
-
-        <main id="main-content">
-          <ErrorBoundary>
-            <div className="main-grid">
-              {/* Columna izquierda: captura y lectura */}
-              <div className="main-col">
-                <section className="panel" aria-labelledby="panel1-title">
-                  <div className="panel-head">
-                    <span className="panel-idx" aria-hidden="true">01</span>
-                    <h2 id="panel1-title">{t('panelCapture')}</h2>
-                  </div>
-                  <div className="panel-body">
-                    <ModelStatusBar status={modelStatus} progress={progress} backend={backend} />
-
-                    <AnimatePresence>
-                      {slowGpu && modelStatus === 'ready' && <GpuWarning />}
-                    </AnimatePresence>
-
-                    <p className="disclaimer disclaimer--top">{t('disclaimerTop')}</p>
-
-                    <Dropzone
-                      imageURL={imageURL}
-                      imageError={imageError}
-                      dragActive={dragActive}
-                      predicting={predicting}
-                      onFile={handleFile}
-                      onDrop={onDrop}
-                      onDragOver={onDragOver}
-                      onDragLeave={() => setDragActive(false)}
-                      onClear={clearImage}
-                      onImageLoad={onImgLoad}
-                      onImageError={() => setImageError(true)}
-                      imgRef={imgRef}
-                      inputRef={inputRef}
-                      disabled={modelStatus !== 'ready'}
-                    />
-
-                    <AnimatePresence>
-                      {fileError && (
-                        <motion.div className="file-error" role="alert" {...fadeUp}>{errorText(fileError)}</motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    <AnimatePresence>
-                      {predictionError && (
-                        <motion.div className="file-error" role="alert" {...fadeUp}>{errorText(predictionError)}</motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    {predicting && (
-                      <p className="analyzing-status" role="status" aria-live="polite">
-                        {t('analyzing')}
-                      </p>
-                    )}
-                    {!predicting && imageURL && !imageError && modelStatus === 'ready' && (result || predictionError) && (
-                      <button type="button" className="reanalyze-btn" onClick={analizar}>
-                        {predictionError ? t('retryAnalysis') : t('analyzeAgain')}
-                      </button>
-                    )}
-
-                    <AnimatePresence>
-                      {result && <ResultCard result={result} />}
-                    </AnimatePresence>
-
-                    <ExampleGallery
-                      examples={examples}
-                      onSelect={handleExampleSelect}
-                      disabled={modelStatus !== 'ready'}
-                    />
-                  </div>
-                </section>
-              </div>
-
-              {/* Columna derecha: el instrumento (sticky en desktop) */}
-              <div className="main-col">
-                <section className="panel panel--sticky" aria-labelledby="panel2-title">
-                  <div className="panel-head">
-                    <span className="panel-idx" aria-hidden="true">02</span>
-                    <h2 id="panel2-title">{t('panelInstrument')}</h2>
-                  </div>
-                  <div className="panel-body">
-                    <ModelSelector
-                      modelId={validModelId}
-                      onChange={handleModelChange}
-                      predicting={predicting}
-                      disabled={modelStatus !== 'ready'}
-                    />
-
-                    <div className="disclaimer">
-                      <strong>{t('techNoteLabel')}</strong> {t('techNote', UMBRAL)}
-                    </div>
-                  </div>
-                </section>
-              </div>
+      <main id="main-content">
+        <ErrorBoundary>
+          <div className={`tool ${photo ? 'has-photo' : ''}`}>
+            <div className="tool-main">
+              <h1>{t('title')}</h1>
+              <p className="intro">{t('intro')}</p>
+              <UploadButton onFile={selectFile} buttonRef={uploadRef} />
+              {photoError && (
+                <p className="alert" role="alert">{t(photoError.key, ...photoError.args)}</p>
+              )}
+              <ResultPanel
+                panelRef={panelRef}
+                photo={photo}
+                result={result}
+                error={analysisError}
+                modelName={model.name}
+                modelStatus={status}
+                modelProgress={progress}
+                onClear={handleClear}
+                onRetry={retryAnalysis}
+              />
             </div>
-          </ErrorBoundary>
-        </main>
 
-        <Footer hasExamplesDataset2={hasExamplesDataset2} />
-      </div>
-    </>
+            <ExampleGallery
+              examples={examples}
+              selected={photoUrl}
+              onSelect={selectExample}
+              onRotate={rotate}
+            />
+
+            <div className="tool-side">
+              <ModelPicker
+                model={model}
+                status={status}
+                progress={progress}
+                slow={slow}
+                onChange={setStoredId}
+                onRetry={retryModel}
+              />
+              <p className="notice">{t('notice', model.name, model.fn, TEST_MALIGNANT, missedPct)}</p>
+            </div>
+          </div>
+
+          <ModelTable modelId={model.id} />
+        </ErrorBoundary>
+      </main>
+
+      <Footer hasExamplesDataset2={hasDataset2} />
+
+      {dragging && <div className="drop-overlay" aria-hidden="true">{t('dropHere')}</div>}
+    </div>
   );
 }

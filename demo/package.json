@@ -16,10 +16,9 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@fontsource/ibm-plex-mono": "^5.3.0",
-    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "@tensorflow/tfjs": "^4.22.0",
-    "framer-motion": "^14.9.1",
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

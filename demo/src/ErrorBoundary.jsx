@@ -33,7 +33,7 @@ export default class ErrorBoundary extends Component {
           </p>
           <button
             type="button"
-            className="error-boundary-btn"
+            className="btn-small"
             onClick={() => this.setState({ hasError: false, error: null })}
           >
             {t('retry')}
