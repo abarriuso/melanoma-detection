@@ -192,8 +192,11 @@ umbral 0.5.*
   ([resultados de Kaggle](models/_kaggle_output/melanoma_model/resultados_comparativa.json));
   el artefacto TF.js tiene 63 en las 774 imágenes limpias, que son parte de ese
   mismo test. Quitar imágenes no puede añadir errores, así que el cambio viene de
-  la conversión o de cómo se evaluó el artefacto. Los pesos en `uint8` son el
-  primer sospechoso, pero no se ha medido. En ResNet50V2 (de 30 a 27) y VGG16 (de
+  la conversión o de cómo se evaluó el artefacto. La causa probable
+  es que las varianzas de BatchNorm también se guardaron en `uint8`: 996 de sus
+  76.936 se redondearon a cero, frente a 1 en ResNet50V2, y VGG16 no tiene
+  BatchNorm. Los scripts de conversión ya solo guardan en `uint8` los kernels,
+  pero el modelo publicado aún no se ha vuelto a convertir. En ResNet50V2 (de 30 a 27) y VGG16 (de
   28 a 24) el número baja, como cabía esperar.
 - El AUC (0.971) y la temperatura (1.184) de EfficientNetV2S se calcularon con el
   modelo `.keras`, así que pueden no valer para el artefacto de la demo.
@@ -263,7 +266,6 @@ en español.
 ├── scripts/
 │   ├── convert_kaggle_output.py   .keras → TF.js (local / WSL / Kaggle)
 │   ├── kaggle_convert_cell.py     Celda de conversión para Kaggle
-│   ├── convert-to-tfjs.mjs        Conversión alternativa con Node
 │   ├── gen-notebooks.mjs · gen-og.mjs · download_dataset.ps1
 ├── models/                   Métricas y notas (los .keras están gitignored)
 ├── .github/workflows/        ci.yml + deploy.yml (GitHub Pages)

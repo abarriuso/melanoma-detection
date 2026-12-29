@@ -184,8 +184,11 @@ missed melanomas. Precision, F1 and confusion matrices use a 0.5 threshold.*
   false positives ([Kaggle results](models/_kaggle_output/melanoma_model/resultados_comparativa.json));
   the TF.js artefact has 63 on the 774 clean images, which are part of that same
   test set. Removing images cannot add errors, so the change comes from the
-  conversion or from how the artefact was evaluated. The `uint8` weights are the
-  first suspect, but this has not been measured. In ResNet50V2 (30 to 27) and
+  conversion or from how the artefact was evaluated. The likely cause is
+  that the BatchNorm variances were also stored as `uint8`: 996 of its 76,936 were
+  rounded to zero, against 1 in ResNet50V2, and VGG16 has no BatchNorm. The
+  conversion scripts now store only the kernels as `uint8`, but the published
+  model has not been converted again yet. In ResNet50V2 (30 to 27) and
   VGG16 (28 to 24) the count goes down, as expected.
 - The AUC (0.971) and the temperature (1.184) of EfficientNetV2S were computed with
   the `.keras` model, so they may not hold for the artefact in the demo.
@@ -255,7 +258,6 @@ Spanish.
 ├── scripts/
 │   ├── convert_kaggle_output.py   .keras → TF.js (local / WSL / Kaggle)
 │   ├── kaggle_convert_cell.py     Conversion cell for Kaggle
-│   ├── convert-to-tfjs.mjs        Alternative conversion with Node
 │   ├── gen-notebooks.mjs · gen-og.mjs · download_dataset.ps1
 ├── models/                   Metrics and notes (the .keras files are gitignored)
 ├── .github/workflows/        ci.yml + deploy.yml (GitHub Pages)

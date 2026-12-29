@@ -574,7 +574,7 @@ os.makedirs(converted_dir, exist_ok=True)
 
 tfjs.converters.save_keras_model(
     modelo, converted_dir,
-    quantization_dtype_map={"uint8": "*"},
+    quantization_dtype_map={"uint8": "*kernel*"},
     metadata={
         "temperature": TEMPERATURE,
         "version": "1.0.0",

@@ -111,7 +111,8 @@ outdir = "/kaggle/working/model/vgg16"
 os.makedirs(outdir, exist_ok=True)
 tfjs.converters.save_keras_model(
     native, outdir,
-    quantization_dtype_map={"uint8": "*"},
+    # Solo los kernels: en uint8, las varianzas pequeñas de BatchNorm acaban en 0.
+    quantization_dtype_map={"uint8": "*kernel*"},
     metadata={"temperature": T, "version": "2.0.0", "modelId": "vgg16",
               "targetLayer": "block5_conv3", "convertedAt": str(datetime.now())},
 )

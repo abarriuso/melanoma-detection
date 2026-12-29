@@ -75,7 +75,8 @@ def main():
         tfjs.converters.save_keras_model(
             model,
             str(out_dir),
-            quantization_dtype_map={"uint8": "*"},
+            # Solo los kernels: en uint8, las varianzas pequeñas de BatchNorm acaban en 0.
+            quantization_dtype_map={"uint8": "*kernel*"},
             metadata={
                 "temperature": temperature,
                 "version": VERSION,
