@@ -61,7 +61,8 @@ for model_id, target_layer in TARGET_LAYERS.items():
     print(f"[{model_id}] convirtiendo a TF.js (uint8), T = {temperature:.4f}")
     tfjs.converters.save_keras_model(
         model, out_dir,
-        quantization_dtype_map={"uint8": "*"},
+        # Solo los kernels: en uint8, las varianzas pequeñas de BatchNorm acaban en 0.
+        quantization_dtype_map={"uint8": "*kernel*"},
         metadata={
             "temperature": temperature,
             "version": "2.0.0",
