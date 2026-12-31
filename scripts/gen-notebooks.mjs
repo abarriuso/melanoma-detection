@@ -74,7 +74,7 @@ os.environ["TF_USE_LEGACY_KERAS"] = "1"
 
 function importsCell() {
   return cell('code', [
-`import os, random, json
+`import os, random
 import numpy as np
 import tensorflow as tf
 import matplotlib.pyplot as plt

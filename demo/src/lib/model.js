@@ -67,7 +67,6 @@ export function calibrate(p, temperature) {
 export async function loadModel(modelId, onProgress) {
   const id = modelId || activeModelId;
   const entry = getModel(id);
-  if (!entry) return Promise.reject(new Error(`Modelo "${id}" no encontrado en el registro`));
   lastRequestedId = id;
   if (onProgress) progressListeners.set(id, onProgress);
 
@@ -140,10 +139,6 @@ export async function loadModel(modelId, onProgress) {
     if (modelCache.get(id) === promise) disposeModel(id);
   });
   return promise;
-}
-
-export function getActiveModelId() {
-  return activeModelId;
 }
 
 export function setActiveModelId(id) {
